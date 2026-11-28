@@ -15,6 +15,33 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.51] - 2026-11-28
+
+27.1-rc.50 with two fixes and one privacy default. The last release
+candidate before the 27.1 feature freeze on 1 December.
+
+### Changed
+- Privacy: a new server no longer downloads the ASN and GeoIP lists from
+  GitHub on its own. ASN & GeoIP is Disabled until an administrator turns
+  it on under Settings › Security › Protection › ASN & GeoIP. Choosing URL
+  Resource and leaving the lists empty uses the built-in lists. Servers
+  set up earlier keep downloading until set to Disabled. (#663)
+
+### Fixed
+- TLS: a new default certificate takes effect when it is saved, on every
+  node. It used to wait for *Reload: TLS certificates* or a restart.
+  (#659, #661)
+- DNS records: on a cluster, the suggested `mta-sts`, `autoconfig`,
+  `autodiscover` and `ua-auto-config` CNAMEs and the JMAP, CalDAV and
+  CardDAV SRV records point at the public URL's host instead of the mail
+  host. The new `INBUXA_OUTBOUND_ADDRESSES` adds the addresses mail
+  leaves from to the suggested SPF records. A single machine gets the
+  same records as before. (#657, #660)
+
+### Before you upgrade
+- 27.1-rc.50 to 27.1-rc.51 rolls like any update, with no store layout
+  step.
+
 ## [27.1-rc.50] - 2026-11-27
 
 27.1-rc.49 with two logging fixes. The last release candidate before the
