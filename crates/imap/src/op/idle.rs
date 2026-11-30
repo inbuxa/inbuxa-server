@@ -88,11 +88,19 @@ impl<T: SessionStream> Session<T> {
         );
 
         let op_start = Instant::now();
-        let mut buf = vec![0; 4];
+        let mut buf = [0u8; DONE.len()];
+        let mut done = 0;
         // inbuxa: an idling session checks its sign-in now and then, and
         // before it reports a change
         let mut recheck = tokio::time::interval(SESSION_RECHECK_INTERVAL);
         recheck.tick().await;
+        // inbuxa: one deadline for the whole IDLE, moved only by the client
+        // sending something. Created inside the loop, the recheck and every
+        // push started it over, so a client that had gone away was never
+        // timed out.
+        let timeout_idle = self.server.core.imap.timeout_idle;
+        let deadline = tokio::time::sleep(timeout_idle);
+        tokio::pin!(deadline);
         loop {
             tokio::select! {
                 _ = recheck.tick() => {
@@ -100,27 +108,31 @@ impl<T: SessionStream> Session<T> {
                         return self.end_idle(err, request.tag).await;
                     }
                 }
-                result = tokio::time::timeout(self.server.core.imap.timeout_idle, self.stream_rx.read_exact(&mut buf)) => {
+                _ = &mut deadline => {
+                    self.write_bytes(&b"* BYE IDLE timed out.\r\n"[..]).await.ok();
+                    return Err(trc::NetworkEvent::Timeout.into_err().details("IMAP IDLE timed out.").id(request.tag));
+                }
+                // inbuxa: read() is safe to cancel when another arm wins,
+                // which read_exact() was not (the bytes it had were lost).
+                // It reads no further than DONE could end, so a command
+                // sent right after DONE stays for the session to read.
+                result = self.stream_rx.read(&mut buf[..DONE.len() - done]) => {
                     match result {
-                        Ok(Ok(bytes_read)) => {
-                            if bytes_read > 0 {
-                                if (buf[..bytes_read]).windows(4).any(|w| w == b"DONE") {
-                                    trc::event!(Imap(trc::ImapEvent::IdleStop), SpanId = self.session_id, Elapsed = op_start.elapsed());
-                                    return self.write_bytes(StatusResponse::completed(Command::Idle)
-                                                                    .with_tag(request.tag)
-                                                                    .into_bytes()).await;
-                                }
-                            } else {
-                                return Err(trc::NetworkEvent::Closed.into_err().details("IMAP connection closed by client.").id(request.tag));
+                        Ok(0) => {
+                            return Err(trc::NetworkEvent::Closed.into_err().details("IMAP connection closed by client.").id(request.tag));
+                        }
+                        Ok(bytes_read) => {
+                            deadline.as_mut().reset(tokio::time::Instant::now() + timeout_idle);
+                            if scan_done(&mut done, &buf[..bytes_read]) {
+                                trc::event!(Imap(trc::ImapEvent::IdleStop), SpanId = self.session_id, Elapsed = op_start.elapsed());
+                                return self.write_bytes(StatusResponse::completed(Command::Idle)
+                                                                .with_tag(request.tag)
+                                                                .into_bytes()).await;
                             }
                         },
-                        Ok(Err(err)) => {
+                        Err(err) => {
                             return Err(trc::NetworkEvent::ReadError.into_err().reason(err).details("IMAP connection error.").id(request.tag));
                         },
-                        Err(_) => {
-                            self.write_bytes(&b"* BYE IDLE timed out.\r\n"[..]).await.ok();
-                            return Err(trc::NetworkEvent::Timeout.into_err().details("IMAP IDLE timed out.").id(request.tag));
-                        }
                     }
                 }
                 push_notification = push_rx.recv() => {
@@ -164,6 +176,25 @@ impl<T: SessionStream> Session<T> {
             }
         }
     }
+}
+
+/// What ends IDLE (RFC 9051 6.3.13).
+const DONE: &[u8; 4] = b"DONE";
+
+/// inbuxa: matches DONE across reads. `done` is how much of it the bytes so
+/// far end with; true once all of it has come.
+fn scan_done(done: &mut usize, bytes: &[u8]) -> bool {
+    for &byte in bytes {
+        *done = if byte == DONE[*done] {
+            *done + 1
+        } else {
+            usize::from(byte == DONE[0])
+        };
+        if *done == DONE.len() {
+            return true;
+        }
+    }
+    false
 }
 
 impl<T: SessionStream> Session<T> {
@@ -341,5 +372,28 @@ impl<T: SessionStream> SessionData<T> {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scan_done;
+
+    fn feed(reads: &[&[u8]]) -> bool {
+        let mut done = 0;
+        reads.iter().any(|read| scan_done(&mut done, read))
+    }
+
+    #[test]
+    fn done_is_found_however_it_arrives() {
+        assert!(feed(&[b"DONE"]));
+        assert!(feed(&[b"D", b"O", b"N", b"E"]));
+        assert!(feed(&[b"DO", b"NE"]));
+        assert!(feed(&[b"xx", b"DON", b"E"]));
+        assert!(feed(&[b"DDON", b"E"]));
+        assert!(feed(&[b"DODONE"]));
+        assert!(!feed(&[b"DON", b"x", b"E"]));
+        assert!(!feed(&[b"done"]));
+        assert!(!feed(&[b"\r\n"]));
     }
 }
