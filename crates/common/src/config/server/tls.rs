@@ -199,16 +199,12 @@ pub(crate) async fn parse_certificates(
         match build_certified_key(public, secret) {
             Ok(key) => {
                 // Add certificates
-                let key = Arc::new(key);
-                for name in cert.subject_alternative_names.into_inner() {
-                    subject_names.insert(name.as_str().into());
-                    certificates.insert(
-                        name.strip_prefix("*.")
-                            .map(Into::into)
-                            .unwrap_or_else(|| name.into_boxed_str()),
-                        key.clone(),
-                    );
-                }
+                insert_certificate(
+                    certificates,
+                    subject_names,
+                    cert.subject_alternative_names.into_inner(),
+                    Arc::new(key),
+                );
             }
             Err(err) => {
                 bp.build_error(obj_id, format!("Invalid certificate: {err}"));
@@ -268,16 +264,7 @@ pub(crate) async fn parse_certificates(
         });
         match build_certified_key(public, secret) {
             Ok(key) => {
-                let key = Arc::new(key);
-                for name in names {
-                    subject_names.insert(name.as_str().into());
-                    certificates.insert(
-                        name.strip_prefix("*.")
-                            .map(Into::into)
-                            .unwrap_or_else(|| name.into_boxed_str()),
-                        key.clone(),
-                    );
-                }
+                insert_certificate(certificates, subject_names, names, Arc::new(key));
             }
             Err(err) => {
                 bp.build_error(
@@ -339,6 +326,36 @@ pub(crate) async fn parse_certificates(
     }
 }
 
+/// inbuxa: adds a certificate under each of its names exactly as written.
+/// Inherited code stripped the "*." of a wildcard, so "*.example.com" and
+/// "example.com" from two certificates shared one key and whichever was
+/// loaded last replaced the other.
+fn insert_certificate<T: Clone>(
+    certificates: &mut AHashMap<Box<str>, T>,
+    subject_names: &mut AHashSet<Box<str>>,
+    names: impl IntoIterator<Item = String>,
+    key: T,
+) {
+    for name in names {
+        subject_names.insert(name.as_str().into());
+        certificates.insert(name.into_boxed_str(), key.clone());
+    }
+}
+
+/// inbuxa: the certificate for a name: the exact name first, then a wildcard
+/// on its parent domain ("*.example.com" for "mail.example.com"). A wildcard
+/// covers one label only, so it never answers for the parent itself. Both
+/// TLS resolvers and the default-certificate fallback use this.
+pub(crate) fn certificate_for_name<'a, T>(
+    certificates: &'a AHashMap<Box<str>, T>,
+    name: &str,
+) -> Option<&'a T> {
+    certificates.get(name).or_else(|| {
+        name.split_once('.')
+            .and_then(|(_, domain)| certificates.get(format!("*.{domain}").as_str()))
+    })
+}
+
 /// The certificate to use when no default is set: the one for the server's
 /// hostname (exact, then a wildcard on its parent domain), otherwise the one
 /// whose name sorts first, so the choice doesn't depend on hash-map order.
@@ -349,11 +366,7 @@ pub(crate) fn fallback_default_certificate<T: Clone>(
 ) -> (Option<T>, bool) {
     let hostname = hostname.trim_end_matches('.').to_ascii_lowercase();
     if !hostname.is_empty()
-        && let Some(cert) = certificates.get(hostname.as_str()).or_else(|| {
-            hostname
-                .split_once('.')
-                .and_then(|(_, domain)| certificates.get(domain))
-        })
+        && let Some(cert) = certificate_for_name(certificates, &hostname)
     {
         return (Some(cert.clone()), true);
     }
@@ -430,8 +443,8 @@ pub(crate) fn build_self_signed_cert(
 
 #[cfg(test)]
 mod tests {
-    use super::fallback_default_certificate;
-    use ahash::AHashMap;
+    use super::{certificate_for_name, fallback_default_certificate, insert_certificate};
+    use ahash::{AHashMap, AHashSet};
 
     fn certs(names: &[(&str, u32)]) -> AHashMap<Box<str>, u32> {
         names
@@ -455,8 +468,7 @@ mod tests {
 
     #[test]
     fn fallback_uses_a_wildcard_on_the_hostname_domain() {
-        // A "*.example.com" SAN is stored under "example.com".
-        let map = certs(&[("a.example.org", 1), ("example.com", 2)]);
+        let map = certs(&[("a.example.org", 1), ("*.example.com", 2)]);
         assert_eq!(
             fallback_default_certificate(&map, "mail.example.com"),
             (Some(2), true)
@@ -477,5 +489,44 @@ mod tests {
             );
             assert_eq!(fallback_default_certificate(&map, ""), (Some(0), false));
         }
+    }
+
+    fn load(certs: &[(&[&str], u32)]) -> AHashMap<Box<str>, u32> {
+        let mut map = AHashMap::new();
+        let mut subject_names = AHashSet::new();
+        for (names, id) in certs {
+            insert_certificate(
+                &mut map,
+                &mut subject_names,
+                names.iter().map(|name| name.to_string()),
+                *id,
+            );
+        }
+        map
+    }
+
+    // inbuxa: an apex certificate and a wildcard certificate for the same
+    // domain are both kept, whichever is loaded first.
+    #[test]
+    fn apex_and_wildcard_certificates_both_resolve() {
+        let apex: &[&str] = &["example.com"];
+        let wildcard: &[&str] = &["*.example.com"];
+        let exact: &[&str] = &["mail.example.com"];
+        for map in [
+            load(&[(apex, 1), (wildcard, 2), (exact, 3)]),
+            load(&[(exact, 3), (wildcard, 2), (apex, 1)]),
+        ] {
+            assert_eq!(certificate_for_name(&map, "example.com"), Some(&1));
+            assert_eq!(certificate_for_name(&map, "www.example.com"), Some(&2));
+            assert_eq!(certificate_for_name(&map, "mail.example.com"), Some(&3));
+            // A wildcard covers one label only.
+            assert_eq!(certificate_for_name(&map, "a.b.example.com"), None);
+            assert_eq!(certificate_for_name(&map, "other.com"), None);
+        }
+
+        // A wildcard alone does not cover its parent domain.
+        let map = load(&[(wildcard, 2)]);
+        assert_eq!(certificate_for_name(&map, "example.com"), None);
+        assert_eq!(certificate_for_name(&map, "imap.example.com"), Some(&2));
     }
 }
