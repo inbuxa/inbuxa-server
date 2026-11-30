@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashMap};
 
 use crate::{
     Attribute, ContentType, HeaderValue,
@@ -238,13 +238,27 @@ impl<'x> ContentTypeParser<'x> {
         }
     }
 
+    // inbuxa: each piece used to copy the whole value built so far and look
+    // its name up among every parameter, so many pieces cost their count
+    // squared. Now each name's pieces are joined once and the name is looked
+    // up once. The result is the same.
     fn merge_continuations(&mut self) {
         let continuations = self.continuations.as_mut().unwrap();
         continuations.sort();
-        for (key, _, value) in continuations.drain(..) {
-            if let Some(old) = self.attributes.iter_mut().find(|a| a.name == key) {
-                old.value = format!("{}{value}", old.value).into();
+        let mut found: HashMap<Cow<'x, str>, usize> = HashMap::new();
+        for (index, attribute) in self.attributes.iter().enumerate() {
+            found.entry(attribute.name.clone()).or_insert(index);
+        }
+        let mut pieces = continuations.drain(..).peekable();
+        while let Some((key, _, mut value)) = pieces.next() {
+            while let Some((_, _, next)) = pieces.next_if(|(next, _, _)| *next == key) {
+                value.to_mut().push_str(&next);
+            }
+            if let Some(&index) = found.get(&key) {
+                let old = &mut self.attributes[index];
+                old.value.to_mut().push_str(&value);
             } else {
+                found.insert(key.clone(), self.attributes.len());
                 self.attributes.push(Attribute { name: key, value });
             }
         }

@@ -1601,4 +1601,116 @@ mod tests {
             }
         }
     }
+
+    // inbuxa: the three parser costs below grew faster than the message, so
+    // one crafted message sent to port 25 held a worker for seconds to
+    // minutes while it was parsed. Each case must now parse well within the
+    // budget, even in a debug build.
+    fn parse_within_budget(raw: &[u8]) -> Message<'_> {
+        let started = std::time::Instant::now();
+        let message = MessageParser::new().parse(raw).unwrap();
+        let took = started.elapsed();
+        assert!(
+            took < std::time::Duration::from_secs(5),
+            "{} bytes took {took:?} to parse",
+            raw.len()
+        );
+        message
+    }
+
+    // Each part names a multipart boundary that never appears, and the
+    // search for it ran to the end of the whole message, once per part
+    #[test]
+    fn missing_part_boundaries_parse_in_linear_time() {
+        let mut raw = String::from(
+            "From: a@example.org\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n",
+        );
+        for i in 0..20_000 {
+            raw.push_str(&format!(
+                "--b\r\nContent-Type: multipart/mixed; boundary=\"n{i}\"\r\n\r\nx\r\n"
+            ));
+        }
+        raw.push_str("--b--\r\n");
+        let message = parse_within_budget(raw.as_bytes());
+        assert_eq!(message.parts.len(), 20_001);
+
+        // A boundary that does appear inside its part is still found
+        let raw = concat!(
+            "From: a@example.org\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n",
+            "--b\r\nContent-Type: multipart/alternative; boundary=c\r\n\r\n",
+            "--c\r\nContent-Type: text/plain\r\n\r\nplain\r\n",
+            "--c\r\nContent-Type: text/html\r\n\r\n<p>html</p>\r\n",
+            "--c--\r\n",
+            "--b\r\nContent-Type: text/plain\r\n\r\nafter\r\n",
+            "--b--\r\n"
+        );
+        let message = MessageParser::new().parse(raw.as_bytes()).unwrap();
+        assert_eq!(message.parts.len(), 5);
+        assert_eq!(message.body_text(0).as_deref(), Some("plain"));
+        assert_eq!(message.body_html(0).as_deref(), Some("<p>html</p>"));
+    }
+
+    // A boundary of 64 KiB was compared in full at every "--" of the body
+    #[test]
+    fn long_boundaries_are_ignored() {
+        let boundary = format!("{}x", "-".repeat(65_536));
+        let mut raw = format!(
+            "From: a@example.org\r\nContent-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n"
+        )
+        .into_bytes();
+        raw.extend(std::iter::repeat_n(b'-', 8 * 1024 * 1024));
+        parse_within_budget(&raw);
+
+        // A boundary of the RFC's 70 characters still works
+        let boundary = "b".repeat(70);
+        let raw = format!(
+            "From: a@example.org\r\nContent-Type: multipart/mixed; boundary={boundary}\r\n\r\n\
+             --{boundary}\r\nContent-Type: text/plain\r\n\r\nhello\r\n--{boundary}--\r\n"
+        );
+        let message = MessageParser::new().parse(raw.as_bytes()).unwrap();
+        assert_eq!(message.parts.len(), 2);
+        assert_eq!(message.body_text(0).as_deref(), Some("hello"));
+    }
+
+    // Every RFC 2231 continuation copied the whole value built so far, and
+    // looked its name up among every parameter
+    #[test]
+    fn parameter_continuations_merge_in_linear_time() {
+        use mail_parser::MimeHeaders;
+
+        let pieces = 300_000;
+        let mut raw = String::from("From: a@example.org\r\nContent-Type: text/plain; a*0=x");
+        for _ in 0..pieces {
+            raw.push_str("; a*1=b");
+        }
+        raw.push_str("\r\n\r\nbody\r\n");
+        let message = parse_within_budget(raw.as_bytes());
+        let value = message
+            .root_part()
+            .content_type()
+            .and_then(|ct| ct.attribute("a"))
+            .unwrap();
+        assert_eq!(value.len(), 1 + pieces);
+        assert!(value.starts_with("xb"));
+
+        let mut raw = String::from("From: a@example.org\r\nContent-Type: text/plain");
+        for i in 0..60_000 {
+            raw.push_str(&format!("; a{i}*1=b"));
+        }
+        raw.push_str("\r\n\r\nbody\r\n");
+        let message = parse_within_budget(raw.as_bytes());
+        let ct = message.root_part().content_type().unwrap();
+        assert_eq!(ct.attribute("a59999"), Some("b"));
+
+        // Pieces out of order are joined in order, after a plain parameter
+        let raw = concat!(
+            "From: a@example.org\r\n",
+            "Content-Type: text/plain; title*2=\"c\"; name=n; title*0=\"a\"; title*1=\"b\"\r\n",
+            "\r\nbody\r\n"
+        );
+        let message = MessageParser::new().parse(raw.as_bytes()).unwrap();
+        let ct = message.root_part().content_type().unwrap();
+        assert_eq!(ct.attribute("title"), Some("abc"));
+        assert_eq!(ct.attribute("name"), Some("n"));
+    }
 }

@@ -59,6 +59,7 @@ use registry::{
         },
     },
     types::id::ObjectId,
+    utils::secret::server_secret_sources,
 };
 use std::borrow::Cow;
 use store::{
@@ -499,6 +500,31 @@ impl RegistrySet for Server {
                                     continue 'outer;
                                 }
                             }
+                        }
+                    }
+
+                    // inbuxa: only a server administrator may have a secret
+                    // read from the server's own files or environment; a
+                    // tenant keeps any it was given, but adds none
+                    if access_token.tenant_id().is_some() {
+                        let given = match &modification {
+                            Modification::Update { object, .. } => {
+                                server_secret_sources(&object.inner)
+                            }
+                            Modification::Create { .. } => Vec::new(),
+                        };
+                        if let Some(source) = server_secret_sources(&new_object.inner)
+                            .into_iter()
+                            .find(|source| !given.contains(source))
+                        {
+                            set.failed(
+                                modification,
+                                SetError::invalid_properties().with_description(format!(
+                                    "Only a server administrator can have a secret read from \
+                                     the server ({source}). Enter the secret itself."
+                                )),
+                            );
+                            continue 'outer;
                         }
                     }
 

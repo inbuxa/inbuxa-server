@@ -41,6 +41,27 @@ Every changed file carries a Coffey Labs notice in its header.
   hundred bytes for as little as four bytes of input, so a 100 MB header
   block took gigabytes. SMTP DATA refuses a message the parser left fields
   out of. The `header_fields_are_capped` test in `crates/email` covers it.
+- `src/parsers/mime.rs` and `src/parsers/message.rs`: the search for a
+  multipart part's boundary stops at the enclosing part's boundary. Upstream
+  searched to the end of the whole message and, when the boundary wasn't
+  there, read the part as text and moved on, so a message of many parts that
+  each named a missing boundary cost the message length once per part: 1.2 MB
+  took 51 s in a debug build. Well-formed mail parses as before; only a part
+  whose boundary appears after its parent's next boundary is now read as
+  text. The `missing_part_boundaries_parse_in_linear_time` test in
+  `crates/email` covers it.
+- `src/parsers/message.rs`: a multipart boundary longer than
+  `MAX_BOUNDARY_LEN` (256; RFC 2046 allows 70) is ignored, and the part is
+  read as text, as one whose boundary isn't found. Every scan compared the
+  boundary at each "--" in the body, so a 64 KiB boundary over 8 MB of
+  dashes took 7.5 s, and the 100 MB default message size about 90 s. The
+  `long_boundaries_are_ignored` test in `crates/email` covers it.
+- `src/parsers/fields/content_type.rs`: RFC 2231 parameter continuations
+  are joined once per name. Upstream copied the value built so far for
+  every piece and looked its name up among every parameter, so 300,000
+  pieces in one 700 KB Content-Type took 11 s. The result is the same. The
+  `parameter_continuations_merge_in_linear_time` test in `crates/email`
+  covers it.
 
 ## Updating
 
