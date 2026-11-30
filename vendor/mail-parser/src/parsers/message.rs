@@ -199,7 +199,10 @@ impl MessageParser {
             if is_multipart
                 && let Some(mime_boundary) = content_type.and_then(|f| f.attribute("boundary"))
             {
-                if stream.seek_next_part(mime_boundary.as_bytes()) {
+                if stream.seek_next_part(
+                    mime_boundary.as_bytes(),
+                    state.mime_boundary.as_deref().unwrap_or_default(),
+                ) {
                     let part_id = message.parts.len();
                     let new_state = MessageParserState {
                         in_alternative: state.in_alternative

@@ -9,15 +9,22 @@ use std::borrow::Cow;
 use super::MessageStream;
 
 impl<'x> MessageStream<'x> {
-    pub fn seek_next_part(&mut self, boundary: &[u8]) -> bool {
+    // inbuxa: `parent` is the enclosing part's boundary. The search stops
+    // there, so a part naming a boundary that never appears doesn't scan the
+    // rest of the message each time.
+    pub fn seek_next_part(&mut self, boundary: &[u8], parent: &[u8]) -> bool {
         if !boundary.is_empty() {
             let mut last_ch = 0;
 
             self.checkpoint();
 
             while let Some(&ch) = self.next() {
-                if ch == b'-' && last_ch == b'-' && self.try_skip(boundary) {
-                    return true;
+                if ch == b'-' && last_ch == b'-' {
+                    if self.try_skip(boundary) {
+                        return true;
+                    } else if !parent.is_empty() && self.peek_bytes(parent.len()) == Some(parent) {
+                        break;
+                    }
                 }
 
                 last_ch = ch;

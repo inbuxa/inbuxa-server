@@ -1601,4 +1601,52 @@ mod tests {
             }
         }
     }
+
+    // inbuxa: the three parser costs below grew faster than the message, so
+    // one crafted message sent to port 25 held a worker for seconds to
+    // minutes while it was parsed. Each case must now parse well within the
+    // budget, even in a debug build.
+    fn parse_within_budget(raw: &[u8]) -> Message<'_> {
+        let started = std::time::Instant::now();
+        let message = MessageParser::new().parse(raw).unwrap();
+        let took = started.elapsed();
+        assert!(
+            took < std::time::Duration::from_secs(5),
+            "{} bytes took {took:?} to parse",
+            raw.len()
+        );
+        message
+    }
+
+    // Each part names a multipart boundary that never appears, and the
+    // search for it ran to the end of the whole message, once per part
+    #[test]
+    fn missing_part_boundaries_parse_in_linear_time() {
+        let mut raw = String::from(
+            "From: a@example.org\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n",
+        );
+        for i in 0..20_000 {
+            raw.push_str(&format!(
+                "--b\r\nContent-Type: multipart/mixed; boundary=\"n{i}\"\r\n\r\nx\r\n"
+            ));
+        }
+        raw.push_str("--b--\r\n");
+        let message = parse_within_budget(raw.as_bytes());
+        assert_eq!(message.parts.len(), 20_001);
+
+        // A boundary that does appear inside its part is still found
+        let raw = concat!(
+            "From: a@example.org\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n",
+            "--b\r\nContent-Type: multipart/alternative; boundary=c\r\n\r\n",
+            "--c\r\nContent-Type: text/plain\r\n\r\nplain\r\n",
+            "--c\r\nContent-Type: text/html\r\n\r\n<p>html</p>\r\n",
+            "--c--\r\n",
+            "--b\r\nContent-Type: text/plain\r\n\r\nafter\r\n",
+            "--b--\r\n"
+        );
+        let message = MessageParser::new().parse(raw.as_bytes()).unwrap();
+        assert_eq!(message.parts.len(), 5);
+        assert_eq!(message.body_text(0).as_deref(), Some("plain"));
+        assert_eq!(message.body_html(0).as_deref(), Some("<p>html</p>"));
+    }
 }
