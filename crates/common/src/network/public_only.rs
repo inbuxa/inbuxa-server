@@ -59,11 +59,15 @@ mod tests {
 
     #[test]
     fn ip_literal_hosts() {
+        // Loopback literals pass only with test_mode, which a workspace build
+        // turns on for every crate because the tests crate asks for it.
+        for url in ["https://127.0.0.1/push", "https://[::1]/"] {
+            assert_eq!(has_public_host(url), cfg!(feature = "test_mode"), "{url}");
+        }
+
         for url in [
-            "https://127.0.0.1/push",
             "https://10.1.2.3:8443/",
             "https://169.254.169.254/latest/meta-data/",
-            "https://[::1]/",
             "https://[::ffff:192.168.0.1]/",
             "https://[fd00::1]/",
             "not a url",

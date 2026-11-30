@@ -96,9 +96,9 @@ jobs:
       - run: rustup component add rustfmt && cargo fmt --all --check
       - run: apt-get update -qq && apt-get install -y -qq --no-install-recommends clang >/dev/null
       - run: cargo build -p inbuxa --locked
-      # --no-run: the workflow compiled every test target without running them,
-      # which catches a test that no longer builds without paying for the suite.
-      - run: cargo test --workspace --locked --no-run
+      # Builds every test target and runs the unit tests (about a minute once
+      # built). The tests crate's suites need the stores and run separately.
+      - run: UNIT_TEST_ARGS=--quiet tools/ci/unit-tests.sh
       # The feature set the image and release binaries are built with (see
       # Dockerfile). Default features are RocksDB only, and the other store
       # backends change what compiles: 27.1-rc.45 had green CI and a release
