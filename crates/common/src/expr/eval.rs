@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use super::{
@@ -55,7 +57,14 @@ impl Server {
                     SpanId = session_id,
                     Id = if_block.id.to_string(),
                     Key = if_block.property.as_str(),
-                    Result = format!("{result:?}"),
+                    // inbuxa: a DNSBL zone evaluates to the name that will
+                    // be queried, which can carry the operator's access key
+                    // for the list (Spamhaus DQS), so it isn't logged.
+                    Result = if if_block.property == Property::Zone {
+                        "(DNSBL query name not logged)".to_string()
+                    } else {
+                        format!("{result:?}")
+                    },
                 );
 
                 match result.try_into() {
