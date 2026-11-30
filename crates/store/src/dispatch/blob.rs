@@ -21,6 +21,20 @@ enum Decoded {
     Bare(Vec<u8>),
 }
 
+/// The bytes of `range` in a blob, up to its end. inbuxa: upstream gave an
+/// empty blob when a range that starts past byte 0 ran past the end, which
+/// JMAP Blob/upload asks for with an offset and no length (RFC 9404).
+fn range_of(mut data: Vec<u8>, range: Range<usize>) -> Vec<u8> {
+    if range.start == 0 {
+        data.truncate(range.end);
+        data
+    } else {
+        data.get(range.start..range.end.min(data.len()))
+            .unwrap_or_default()
+            .to_vec()
+    }
+}
+
 impl BlobStore {
     pub async fn get_blob(&self, key: &[u8], range: Range<usize>) -> trc::Result<Option<Vec<u8>>> {
         let start_time = Instant::now();
@@ -37,24 +51,9 @@ impl BlobStore {
             return Ok(None);
         };
 
-        let mut data = match Self::decode_stored(key, data)? {
-            Decoded::Content(data) => data,
-            Decoded::Bare(data) => return Ok(Some(data)),
-        };
-
-        if range.start == 0 {
-            if range.end > data.len() {
-                Ok(Some(data))
-            } else {
-                data.truncate(range.end);
-                Ok(Some(data))
-            }
-        } else {
-            Ok(Some(
-                data.get(range.start..range.end)
-                    .unwrap_or_default()
-                    .to_vec(),
-            ))
+        match Self::decode_stored(key, data)? {
+            Decoded::Content(data) => Ok(Some(range_of(data, range))),
+            Decoded::Bare(data) => Ok(Some(data)),
         }
     }
 
@@ -272,5 +271,24 @@ impl BlobStore {
             // planned store follows
             BlobStore::Moving(store) => Box::pin(store.raw_delete(key)).await,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::range_of;
+
+    // inbuxa: R-F40: a range past the end stops at the end
+    #[test]
+    fn ranges_stop_at_the_end() {
+        let data = (0..100u8).collect::<Vec<_>>();
+        let range = |start: usize, end: usize| range_of(data.clone(), start..end);
+        assert_eq!(range(0, usize::MAX), data);
+        assert_eq!(range(0, 10), data[..10]);
+        assert_eq!(range(10, usize::MAX), data[10..]);
+        assert_eq!(range(10, 150), data[10..]);
+        assert_eq!(range(10, 20), data[10..20]);
+        assert!(range(101, usize::MAX).is_empty());
+        assert!(range(100, usize::MAX).is_empty());
     }
 }
