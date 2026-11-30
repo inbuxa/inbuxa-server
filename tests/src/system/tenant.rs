@@ -292,6 +292,10 @@ pub async fn test(test: &mut TestServer) {
     // certificates: not the server's host name or another tenant's domain
     tenant_certificate_names(test, &admin, &t_admin, t_id, t_domain).await;
 
+    // A tenant admin can't have a secret read from the server's own files
+    // or environment, on any object
+    tenant_server_secrets(admin, &t_admin, t_id, t_domain).await;
+
     // Acceptance test 4: mail between tenants is delivered (MT-4)
     let mut lmtp = SmtpConnection::connect().await;
     lmtp.ingest(
@@ -1162,6 +1166,123 @@ pub async fn test(test: &mut TestServer) {
 /// A tenant's domain orders certificates only for names that are the
 /// tenant's own: the domain, or a name under one of the tenant's domains.
 /// Anything else is refused when the domain is saved.
+async fn tenant_server_secrets(admin: &Account, t_admin: &Account, t_id: Id, t_domain: Id) {
+    use registry::schema::{
+        enums::{IpProtocol, TsigAlgorithm},
+        structs::{
+            Dkim1Signature, DkimSignature, DnsServer, DnsServerTsig, SecretKey,
+            SecretKeyEnvironmentVariable, SecretKeyFile, SecretKeyValue, SecretText,
+        },
+    };
+    use registry::types::duration::Duration;
+
+    let tsig = |key: SecretKey, member_tenant_id: Option<Id>| {
+        DnsServer::Tsig(DnsServerTsig {
+            host: "8.8.8.8".parse().unwrap(),
+            port: 53,
+            key_name: "update-key".to_string(),
+            key,
+            protocol: IpProtocol::Udp,
+            tsig_algorithm: TsigAlgorithm::HmacSha256,
+            description: "tenant secret test".to_string(),
+            member_tenant_id,
+            timeout: Duration::from_millis(1_000),
+            ttl: Duration::from_millis(60_000),
+            polling_interval: Duration::from_millis(100),
+            propagation_timeout: Duration::from_millis(1_000),
+            propagation_delay: None,
+        })
+    };
+    let file = || {
+        SecretKey::File(SecretKeyFile {
+            file_path: "/etc/hostname".to_string(),
+        })
+    };
+    let env = || {
+        SecretKey::EnvironmentVariable(SecretKeyEnvironmentVariable {
+            variable_name: "HOME".to_string(),
+        })
+    };
+    let value = || {
+        SecretKey::Value(SecretKeyValue {
+            secret: "c2VjcmV0".into(),
+        })
+    };
+
+    // Created with a file or a variable: refused
+    for key in [file(), env()] {
+        t_admin
+            .registry_create_object_expect_err(tsig(key, None))
+            .await
+            .assert_type(SetErrorType::InvalidProperties)
+            .assert_description_contains("read from the server");
+    }
+    // ... on other objects too
+    t_admin
+        .registry_create_object_expect_err(DkimSignature::Dkim1Ed25519Sha256(Dkim1Signature {
+            private_key: SecretText::File(SecretKeyFile {
+                file_path: "/etc/hostname".to_string(),
+            }),
+            domain_id: t_domain,
+            selector: "tenant-secret-test".to_string(),
+            ..Default::default()
+        }))
+        .await
+        .assert_type(SetErrorType::InvalidProperties)
+        .assert_description_contains("read from the server");
+
+    // Created with the secret itself: fine, but it can't be switched later
+    let own = t_admin.registry_create_object(tsig(value(), None)).await;
+    let switched = serde_json::to_value(file()).unwrap();
+    t_admin
+        .registry_update_object_expect_err(
+            ObjectType::DnsServer,
+            own,
+            json!({ Property::Key: switched }),
+        )
+        .await
+        .assert_type(SetErrorType::InvalidProperties)
+        .assert_description_contains("read from the server");
+    t_admin
+        .registry_update(
+            ObjectType::DnsServer,
+            [(
+                own,
+                json!({ Property::Description: "still the secret itself" }),
+            )],
+        )
+        .await
+        .updated_id(own);
+    t_admin
+        .registry_destroy(ObjectType::DnsServer, [own])
+        .await
+        .assert_destroyed(&[own]);
+
+    // A tenant's DNS provider can't use one even when the server admin sets
+    // it up, since the tenant chooses where the provider sends it
+    admin
+        .registry_create_object_expect_err(tsig(env(), Some(t_id)))
+        .await
+        .assert_type(SetErrorType::InvalidProperties)
+        .assert_description_contains("from the server");
+    // The server's own provider still can
+    let key_file = std::env::temp_dir().join("inbuxa-tenant-secret-test.key");
+    std::fs::write(&key_file, "c2VjcmV0").unwrap();
+    let server_owned = admin
+        .registry_create_object(tsig(
+            SecretKey::File(SecretKeyFile {
+                file_path: key_file.to_string_lossy().into_owned(),
+            }),
+            None,
+        ))
+        .await;
+    admin
+        .registry_destroy(ObjectType::DnsServer, [server_owned])
+        .await
+        .assert_destroyed(&[server_owned]);
+    let _ = std::fs::remove_file(&key_file);
+}
+
 async fn tenant_certificate_names(
     test: &TestServer,
     admin: &Account,

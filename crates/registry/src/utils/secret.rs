@@ -2,14 +2,65 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
-use crate::schema::prelude::{
-    PublicStringOptional, PublicStringValue, PublicText, SecretKey, SecretKeyEnvironmentVariable,
-    SecretKeyFile, SecretKeyOptional, SecretKeyValue, SecretText, SecretTextOptional,
-    SecretTextValue,
+use crate::{
+    jmap::{IntoValue, JmapValue},
+    schema::prelude::{
+        Object, ObjectInner, Property, PublicStringOptional, PublicStringValue, PublicText,
+        SecretKey, SecretKeyEnvironmentVariable, SecretKeyFile, SecretKeyOptional, SecretKeyValue,
+        SecretText, SecretTextOptional, SecretTextValue,
+    },
 };
+use jmap_tools::Key;
 use std::borrow::Cow;
+
+// inbuxa: a secret can name a file or an environment variable on the server
+// to read it from. The server reads whatever is named and hands it to the
+// object's endpoint, so only a server administrator may choose one.
+
+/// Every server file and environment variable `object` reads a secret or
+/// other text from, written as `file <path>` or `environment variable <name>`.
+pub fn server_secret_sources(object: &ObjectInner) -> Vec<String> {
+    let mut sources = Vec::new();
+    collect_server_secret_sources(
+        &Object {
+            inner: object.clone(),
+            revision: 0,
+        }
+        .into_value(),
+        &mut sources,
+    );
+    sources
+}
+
+fn collect_server_secret_sources(value: &JmapValue<'_>, sources: &mut Vec<String>) {
+    match value {
+        JmapValue::Object(map) => {
+            let field = |property| map.get(&Key::Property(property)).and_then(|v| v.as_str());
+            match field(Property::Type).as_deref() {
+                Some("File") => sources
+                    .extend(field(Property::FilePath).map(|path| format!("file {}", path.trim()))),
+                Some("EnvironmentVariable") => sources.extend(
+                    field(Property::VariableName)
+                        .map(|name| format!("environment variable {}", name.trim())),
+                ),
+                _ => {}
+            }
+            for (_, value) in map.iter() {
+                collect_server_secret_sources(value, sources);
+            }
+        }
+        JmapValue::Array(items) => {
+            for value in items {
+                collect_server_secret_sources(value, sources);
+            }
+        }
+        _ => {}
+    }
+}
 
 impl SecretKey {
     pub async fn secret(&self) -> Result<Cow<'_, str>, String> {
@@ -148,5 +199,46 @@ impl SecretKeyEnvironmentVariable {
         } else {
             Err("Variable name cannot be empty".to_string())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::server_secret_sources;
+    use crate::schema::prelude::{
+        DnsServer, DnsServerCpanel, ObjectInner, SecretKey, SecretKeyEnvironmentVariable,
+        SecretKeyFile, SecretKeyValue,
+    };
+
+    fn cpanel(token: SecretKey) -> ObjectInner {
+        ObjectInner::DnsServer(DnsServer::Cpanel(DnsServerCpanel {
+            base_url: "https://dns.example.org".to_string(),
+            token,
+            ..Default::default()
+        }))
+    }
+
+    #[test]
+    fn names_files_and_environment_variables() {
+        assert_eq!(
+            server_secret_sources(&cpanel(SecretKey::File(SecretKeyFile {
+                file_path: "/etc/inbuxa/config.json".to_string(),
+            }))),
+            vec!["file /etc/inbuxa/config.json".to_string()]
+        );
+        assert_eq!(
+            server_secret_sources(&cpanel(SecretKey::EnvironmentVariable(
+                SecretKeyEnvironmentVariable {
+                    variable_name: "DATABASE_URL".to_string(),
+                }
+            ))),
+            vec!["environment variable DATABASE_URL".to_string()]
+        );
+        assert!(
+            server_secret_sources(&cpanel(SecretKey::Value(SecretKeyValue {
+                secret: "token".to_string(),
+            })))
+            .is_empty()
+        );
     }
 }
