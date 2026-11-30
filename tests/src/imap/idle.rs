@@ -10,6 +10,7 @@ use crate::utils::{server::TestServer, smtp::SmtpConnection};
 
 use super::{AssertResult, ImapConnection, Type};
 use imap_proto::ResponseType;
+use registry::schema::{prelude::Property, structs::Imap};
 use std::time::Duration;
 
 const SLEEP: Duration = Duration::from_millis(200);
@@ -347,4 +348,67 @@ pub async fn test_condstore_fetch(test: &TestServer) {
     }
     imap.send_ok("UNSELECT").await;
     imap.send_ok("DELETE Taleggio").await;
+}
+
+/// inbuxa: IDLE ends after the IDLE timeout although the sign-in recheck
+/// (every second in tests) runs meanwhile, and DONE is found when it comes
+/// in pieces or with a command right behind it.
+pub async fn test_timeout(test: &TestServer) {
+    println!("Running IDLE timeout tests...");
+
+    let admin = test.account("admin@example.com");
+    admin
+        .registry_update_setting(
+            Imap {
+                timeout_idle: Duration::from_secs(3).into(),
+                ..Default::default()
+            },
+            &[Property::TimeoutIdle],
+        )
+        .await;
+    admin.reload_settings().await;
+
+    let mut imap = test.account("jdoe@example.com").imap_client().await;
+
+    // DONE in two pieces, with a sign-in recheck between them
+    imap.send("IDLE").await;
+    imap.assert_read(Type::Continuation, ResponseType::Ok).await;
+    imap.send_raw("DO").await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    imap.send_raw("NE\r\n").await;
+    imap.assert_read(Type::Tagged, ResponseType::Ok).await;
+
+    // A command right after DONE is answered too
+    imap.send("IDLE").await;
+    imap.assert_read(Type::Continuation, ResponseType::Ok).await;
+    imap.send_raw("DONE\r\n").await;
+    imap.send("NOOP").await;
+    imap.assert_read(Type::Tagged, ResponseType::Ok).await;
+    imap.assert_read(Type::Tagged, ResponseType::Ok).await;
+
+    // Client input moves the deadline: two seconds in, a stray byte, then
+    // two more seconds are still within the timeout
+    imap.send("IDLE").await;
+    imap.assert_read(Type::Continuation, ResponseType::Ok).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    imap.send_raw("x").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    imap.send_raw("DONE\r\n").await;
+    imap.assert_read(Type::Tagged, ResponseType::Ok).await;
+
+    // Nothing from the client: BYE once the timeout has passed
+    imap.send("IDLE").await;
+    imap.assert_read(Type::Continuation, ResponseType::Ok).await;
+    tokio::time::sleep(Duration::from_millis(4500)).await;
+    let lines = imap.read(Type::Untagged).await;
+    assert!(
+        lines.last().unwrap().starts_with("* BYE IDLE timed out"),
+        "{lines:?}"
+    );
+    imap.assert_disconnect().await;
+
+    admin
+        .registry_update_setting(Imap::default(), &[Property::TimeoutIdle])
+        .await;
+    admin.reload_settings().await;
 }
