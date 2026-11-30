@@ -93,7 +93,11 @@ async fn main() -> std::io::Result<()> {
             Details = "Failed to migrate database, aborting startup.",
             Reason = err,
         );
-        return Ok(());
+        // inbuxa: exit 1, so a supervisor (systemd's Restart=on-failure, a
+        // container runtime) sees the failure and tries again; upstream
+        // exited 0 without flushing the log, leaving the node down for good
+        // after a store that was briefly unreachable at boot
+        std::process::exit(flush_and_exit_code(1).await);
     }
 
     // Init services
