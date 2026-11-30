@@ -35,6 +35,12 @@ pub const MAX_NESTED_MESSAGES: usize = 20;
 pub const MAX_HEADERS_PER_PART: usize = 10_000;
 pub const MAX_HEADERS_PER_MESSAGE: usize = 262_144;
 
+// inbuxa: the longest multipart boundary that is looked for. Every scan
+// compares the boundary at each "--" in the body, so its length multiplied
+// the cost of reading the body. RFC 2046 allows 70 characters; a part with a
+// longer boundary is read as text, as one whose boundary isn't found.
+pub const MAX_BOUNDARY_LEN: usize = 256;
+
 #[derive(Debug, PartialEq, Default)]
 enum MimeType {
     MultipartMixed,
@@ -197,9 +203,14 @@ impl MessageParser {
                 mime_type(content_type, &state.mime_type);
 
             if is_multipart
-                && let Some(mime_boundary) = content_type.and_then(|f| f.attribute("boundary"))
+                && let Some(mime_boundary) = content_type
+                    .and_then(|f| f.attribute("boundary"))
+                    .filter(|boundary| boundary.len() <= MAX_BOUNDARY_LEN)
             {
-                if stream.seek_next_part(mime_boundary.as_bytes()) {
+                if stream.seek_next_part(
+                    mime_boundary.as_bytes(),
+                    state.mime_boundary.as_deref().unwrap_or_default(),
+                ) {
                     let part_id = message.parts.len();
                     let new_state = MessageParserState {
                         in_alternative: state.in_alternative
