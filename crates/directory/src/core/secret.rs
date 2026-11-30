@@ -512,12 +512,19 @@ mod tests {
             }
         });
         for hash in &hashes {
-            let before = ticks.load(Ordering::Relaxed);
-            assert!(verify_secret_hash(hash, b"secret").await.unwrap(), "{hash}");
-            assert!(
-                ticks.load(Ordering::Relaxed) > before,
-                "checking {hash} blocked the executor"
-            );
+            // A fast hash can finish on the blocking pool before its first
+            // poll and so never yield; one run on the executor never lets
+            // the ticker in at all. Any of a few runs ticking is enough.
+            let mut ticked = false;
+            for _ in 0..20 {
+                let before = ticks.load(Ordering::Relaxed);
+                assert!(verify_secret_hash(hash, b"secret").await.unwrap(), "{hash}");
+                if ticks.load(Ordering::Relaxed) > before {
+                    ticked = true;
+                    break;
+                }
+            }
+            assert!(ticked, "checking {hash} blocked the executor");
         }
         ticker.abort();
     }
