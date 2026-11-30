@@ -50,6 +50,12 @@ Every changed file carries a Coffey Labs notice in its header.
   whose boundary appears after its parent's next boundary is now read as
   text. The `missing_part_boundaries_parse_in_linear_time` test in
   `crates/email` covers it.
+- `src/parsers/message.rs`: a multipart boundary longer than
+  `MAX_BOUNDARY_LEN` (256; RFC 2046 allows 70) is ignored, and the part is
+  read as text, as one whose boundary isn't found. Every scan compared the
+  boundary at each "--" in the body, so a 64 KiB boundary over 8 MB of
+  dashes took 7.5 s, and the 100 MB default message size about 90 s. The
+  `long_boundaries_are_ignored` test in `crates/email` covers it.
 
 ## Updating
 
