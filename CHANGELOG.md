@@ -11,6 +11,47 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/changelog-check.py`).
 
+## [2026.11.30] - 2026-11-30
+
+2026.11.26 with security fixes (three high, two medium) and one logging
+fix. 2026.9.20 to 2026.11.26 are affected, and so is 27.1 up to and
+including 27.1-rc.51. The same fixes are in 27.1-rc.52.
+
+### Security
+High
+- Mail parsing: a message whose parts named multipart boundaries that
+  never appear made the parser search to the end of the message once per
+  part. Anyone could send one to port 25 and hold the server's workers
+  for minutes. The search now stops at the enclosing part's boundary.
+  (GHSA-qv3r-5hg8-f7h9, #671)
+- Mail parsing: a multipart boundary tens of thousands of characters long
+  made every boundary search cost the body length times the boundary
+  length. A boundary over 256 characters is now ignored and its part read
+  as text; the standard allows 70. (GHSA-hgqx-pfrq-3783, #671)
+- Mail parsing: Content-Type and Content-Disposition parameters split into
+  many pieces (RFC 2231) were joined in quadratic time. They are now
+  joined once per parameter, with the same result. (GHSA-x7rr-5wx9-9rr3, #671)
+
+Medium
+- Multi-tenancy: a tenant administrator could point a DNS provider's
+  secret at a file or environment variable on the server, and the server
+  read it and sent it to the provider's endpoint. A tenant's account can
+  no longer add a file or environment-variable secret to any object, and
+  a tenant's DNS provider can't use one. (GHSA-h6vc-57m4-324p, #671)
+- Calendar: an event listing the same hour and minute thousands of times
+  made its invitation text grow without limit and could run the server
+  out of memory. Repeated times are now dropped first. (GHSA-7h72-vchc-q4jv,
+  #671)
+
+### Fixed
+- Spam filter: DNSBL events named the full query name, which for lists
+  that take an access key in the name (Spamhaus DQS) wrote the key into
+  logs, live tracing and exporters. The events now name the list. (#668)
+
+### Before you upgrade
+- A tenant-owned DNS provider whose secret reads from a server file or
+  environment variable stops working; enter the secret itself.
+
 ## [2026.11.26] - 2026-11-26
 
 2026.11.25 with one OAuth fix. The same fix is in 27.1-rc.49.
