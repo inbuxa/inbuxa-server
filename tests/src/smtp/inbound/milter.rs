@@ -168,7 +168,7 @@ async fn milter_session() {
     let subscriber = SubscriberBuilder::new(subscriber_id.clone())
         .set_interests([EventType::Milter(MilterEvent::ActionReplyCode)])
         .with_lossy(false);
-    Collector::union_interests(subscriber.interests.clone());
+    Collector::add_interests(subscriber_id.clone(), subscriber.interests.clone());
     let (_, mut events) = subscriber.register();
     tokio::time::timeout(Duration::from_secs(5), async {
         while !Collector::get_subscribers().contains(&subscriber_id) {
