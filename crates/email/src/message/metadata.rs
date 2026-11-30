@@ -1671,4 +1671,46 @@ mod tests {
         assert_eq!(message.parts.len(), 2);
         assert_eq!(message.body_text(0).as_deref(), Some("hello"));
     }
+
+    // Every RFC 2231 continuation copied the whole value built so far, and
+    // looked its name up among every parameter
+    #[test]
+    fn parameter_continuations_merge_in_linear_time() {
+        use mail_parser::MimeHeaders;
+
+        let pieces = 300_000;
+        let mut raw = String::from("From: a@example.org\r\nContent-Type: text/plain; a*0=x");
+        for _ in 0..pieces {
+            raw.push_str("; a*1=b");
+        }
+        raw.push_str("\r\n\r\nbody\r\n");
+        let message = parse_within_budget(raw.as_bytes());
+        let value = message
+            .root_part()
+            .content_type()
+            .and_then(|ct| ct.attribute("a"))
+            .unwrap();
+        assert_eq!(value.len(), 1 + pieces);
+        assert!(value.starts_with("xb"));
+
+        let mut raw = String::from("From: a@example.org\r\nContent-Type: text/plain");
+        for i in 0..60_000 {
+            raw.push_str(&format!("; a{i}*1=b"));
+        }
+        raw.push_str("\r\n\r\nbody\r\n");
+        let message = parse_within_budget(raw.as_bytes());
+        let ct = message.root_part().content_type().unwrap();
+        assert_eq!(ct.attribute("a59999"), Some("b"));
+
+        // Pieces out of order are joined in order, after a plain parameter
+        let raw = concat!(
+            "From: a@example.org\r\n",
+            "Content-Type: text/plain; title*2=\"c\"; name=n; title*0=\"a\"; title*1=\"b\"\r\n",
+            "\r\nbody\r\n"
+        );
+        let message = MessageParser::new().parse(raw.as_bytes()).unwrap();
+        let ct = message.root_part().content_type().unwrap();
+        assert_eq!(ct.attribute("title"), Some("abc"));
+        assert_eq!(ct.attribute("name"), Some("n"));
+    }
 }

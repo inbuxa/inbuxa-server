@@ -56,6 +56,12 @@ Every changed file carries a Coffey Labs notice in its header.
   boundary at each "--" in the body, so a 64 KiB boundary over 8 MB of
   dashes took 7.5 s, and the 100 MB default message size about 90 s. The
   `long_boundaries_are_ignored` test in `crates/email` covers it.
+- `src/parsers/fields/content_type.rs`: RFC 2231 parameter continuations
+  are joined once per name. Upstream copied the value built so far for
+  every piece and looked its name up among every parameter, so 300,000
+  pieces in one 700 KB Content-Type took 11 s. The result is the same. The
+  `parameter_continuations_merge_in_linear_time` test in `crates/email`
+  covers it.
 
 ## Updating
 
