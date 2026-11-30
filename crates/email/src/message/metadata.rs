@@ -1649,4 +1649,26 @@ mod tests {
         assert_eq!(message.body_text(0).as_deref(), Some("plain"));
         assert_eq!(message.body_html(0).as_deref(), Some("<p>html</p>"));
     }
+
+    // A boundary of 64 KiB was compared in full at every "--" of the body
+    #[test]
+    fn long_boundaries_are_ignored() {
+        let boundary = format!("{}x", "-".repeat(65_536));
+        let mut raw = format!(
+            "From: a@example.org\r\nContent-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n"
+        )
+        .into_bytes();
+        raw.extend(std::iter::repeat_n(b'-', 8 * 1024 * 1024));
+        parse_within_budget(&raw);
+
+        // A boundary of the RFC's 70 characters still works
+        let boundary = "b".repeat(70);
+        let raw = format!(
+            "From: a@example.org\r\nContent-Type: multipart/mixed; boundary={boundary}\r\n\r\n\
+             --{boundary}\r\nContent-Type: text/plain\r\n\r\nhello\r\n--{boundary}--\r\n"
+        );
+        let message = MessageParser::new().parse(raw.as_bytes()).unwrap();
+        assert_eq!(message.parts.len(), 2);
+        assert_eq!(message.body_text(0).as_deref(), Some("hello"));
+    }
 }
