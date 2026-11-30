@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::scheduling::ItipValue;
@@ -134,12 +136,17 @@ impl TextFormatter {
         }
 
         if !rule.byhour.is_empty() || !rule.byminute.is_empty() {
-            let hours = rule.byhour.len().max(1);
-            let minutes = rule.byminute.len().max(1);
+            // Every hour is paired with every minute, so repeated values must
+            // go first or a rule listing each a few thousand times writes
+            // millions of items.
+            let byhour = distinct(&rule.byhour);
+            let byminute = distinct(&rule.byminute);
+            let hours = byhour.len().max(1);
+            let minutes = byminute.len().max(1);
             self.write_clause(out, start, self.locale.calendar_rrule_at, |out| {
                 self.write_list(out, hours * minutes, |out, index| {
-                    let hour = rule.byhour.get(index / minutes).copied().unwrap_or(0);
-                    let minute = rule.byminute.get(index % minutes).copied().unwrap_or(0);
+                    let hour = byhour.get(index / minutes).copied().unwrap_or(0);
+                    let minute = byminute.get(index % minutes).copied().unwrap_or(0);
                     let _ = write!(out, "{hour:02}:{minute:02}");
                 })
             });
@@ -413,6 +420,16 @@ pub fn hyperlink(value: &str) -> Option<&str> {
         .then_some(value)
 }
 
+/// The values in the order given, each kept once.
+fn distinct(values: &[u8]) -> Vec<u8> {
+    let mut seen = [false; 256];
+    values
+        .iter()
+        .copied()
+        .filter(|&value| !std::mem::replace(&mut seen[value as usize], true))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{PluralCategoryExt, PluralForms, TextFormatter, i18n};
@@ -485,6 +502,28 @@ mod tests {
             polish.calendar_rrule_secondly.zero,
             polish.calendar_rrule_secondly.other
         );
+    }
+
+    #[test]
+    fn repeated_hours_and_minutes_render_once() {
+        // A rule may list the same BYHOUR or BYMINUTE value many times. The
+        // text must name each time once, not once per pair of copies.
+        let mut repeated = rule(ICalendarFrequency::Daily, None);
+        repeated.byhour = vec![9; 2000];
+        repeated.byminute = vec![30; 2000];
+        let mut single = rule(ICalendarFrequency::Daily, None);
+        single.byhour = vec![9];
+        single.byminute = vec![30];
+        assert_eq!(format("en", &repeated), format("en", &single));
+
+        // Distinct values keep the order the rule gives them
+        let mut mixed = rule(ICalendarFrequency::Daily, None);
+        mixed.byhour = vec![17, 9, 17];
+        mixed.byminute = vec![0];
+        let mut ordered = rule(ICalendarFrequency::Daily, None);
+        ordered.byhour = vec![17, 9];
+        ordered.byminute = vec![0];
+        assert_eq!(format("en", &mixed), format("en", &ordered));
     }
 
     #[test]
