@@ -13,7 +13,8 @@
 //! name, where a crafted value (`x@10.0.0.1/`) could move the host. For a
 //! provider owned by a tenant, endpoints must be HTTPS to names that resolve
 //! only to public addresses, an RFC 2136 server must be a public address, and
-//! names that go into URLs must be plain names. The server's own providers,
+//! names that go into URLs must be plain names, and no secret may be read
+//! from the server's own files or environment. The server's own providers,
 //! which only a server administrator can create, keep any destination:
 //! private DNS servers are a normal setup there.
 //!
@@ -22,18 +23,26 @@
 //! next use.
 
 use super::super::is_global_ip;
-use registry::schema::{prelude::ObjectInner, structs::DnsServer};
+use registry::{
+    schema::{prelude::ObjectInner, structs::DnsServer},
+    utils::secret::server_secret_sources,
+};
 use reqwest::Url;
 use std::net::IpAddr;
 
 /// The endpoint and URL-name fields of a tenant's provider, or `Ok(())` for
 /// a provider the server owns.
 pub async fn check_tenant_dns_server(server: &DnsServer) -> Result<(), String> {
-    if ObjectInner::DnsServer(server.clone())
-        .member_tenant_id()
-        .is_none()
-    {
+    let object = ObjectInner::DnsServer(server.clone());
+    if object.member_tenant_id().is_none() {
         return Ok(());
+    }
+    // The server would read the file or variable and send it to the
+    // provider's endpoint, which the tenant chooses
+    if let Some(source) = server_secret_sources(&object).first() {
+        return Err(format!(
+            "A tenant's DNS provider can't read its secret from the server ({source})"
+        ));
     }
     let fields = TenantFields::of(server);
     if fields.plain_http {
@@ -215,6 +224,54 @@ mod tests {
         }
         for bad in ["", "x@10.0.0.1/", "a/b", "a:1", "a?b", "a#b", "a%2f", "a b"] {
             assert!(!is_plain_name(bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn tenant_secrets_stay_out_of_server_files() {
+        use registry::schema::structs::{
+            DnsServerCpanel, SecretKey, SecretKeyEnvironmentVariable, SecretKeyFile, SecretKeyValue,
+        };
+        use types::id::Id;
+
+        let cpanel = |token: SecretKey, member_tenant_id: Option<Id>| {
+            DnsServer::Cpanel(DnsServerCpanel {
+                base_url: "https://8.8.8.8/".to_string(),
+                username: "tenant".to_string(),
+                token,
+                member_tenant_id,
+                ..Default::default()
+            })
+        };
+        let file = || {
+            SecretKey::File(SecretKeyFile {
+                file_path: "/etc/inbuxa/config.json".to_string(),
+            })
+        };
+        let env = || {
+            SecretKey::EnvironmentVariable(SecretKeyEnvironmentVariable {
+                variable_name: "DATABASE_URL".to_string(),
+            })
+        };
+        let tenant = Some(Id::from(1u64));
+
+        for token in [file(), env()] {
+            let err = check_tenant_dns_server(&cpanel(token, tenant))
+                .await
+                .unwrap_err();
+            assert!(err.contains("from the server"), "{err}");
+        }
+        let value = SecretKey::Value(SecretKeyValue {
+            secret: "token".to_string(),
+        });
+        assert!(
+            check_tenant_dns_server(&cpanel(value, tenant))
+                .await
+                .is_ok()
+        );
+        // The server's own provider may still read either
+        for token in [file(), env()] {
+            assert!(check_tenant_dns_server(&cpanel(token, None)).await.is_ok());
         }
     }
 
