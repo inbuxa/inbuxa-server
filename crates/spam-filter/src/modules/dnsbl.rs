@@ -107,8 +107,8 @@ pub(crate) async fn check_dnsbl(
     checks += pending.len();
 
     let resolved = futures::future::join_all(pending.iter().map(|position| {
-        let zone = lookups[*position].1.as_str();
-        async move { (*position, dnsbl_codes(server, zone, scope).await) }
+        let (dnsbl, zone) = &lookups[*position];
+        async move { (*position, dnsbl_codes(server, &dnsbl.id, zone, scope).await) }
     }))
     .await;
     answers.extend(resolved);
@@ -166,14 +166,24 @@ fn test_mode_codes(
 }
 
 /// Asks one list, caches the answer, and returns the codes it listed.
-async fn dnsbl_codes(server: &Server, zone: &str, element: Element) -> Option<Arc<[IpResolver]>> {
+///
+/// inbuxa: the events name the list, not the name that was queried. A
+/// query name can carry the operator's access key for the list (Spamhaus
+/// DQS puts it in every name), and event data goes to log files, the live
+/// trace stream and exporters.
+async fn dnsbl_codes(
+    server: &Server,
+    list: &str,
+    zone: &str,
+    element: Element,
+) -> Option<Arc<[IpResolver]>> {
     let time = Instant::now();
 
     match resolve_zone(server, zone.to_fqdn().as_ref()).await {
         Ok(DnsblAnswer::Listed { ips, expires }) => {
             trc::event!(
                 Spam(SpamEvent::Dnsbl),
-                Hostname = zone.to_string(),
+                Id = list.to_string(),
                 Result = ips
                     .iter()
                     .map(|ip| trc::Value::from(ip.to_string()))
@@ -198,7 +208,7 @@ async fn dnsbl_codes(server: &Server, zone: &str, element: Element) -> Option<Ar
         Ok(DnsblAnswer::NotListed { expires }) => {
             trc::event!(
                 Spam(SpamEvent::Dnsbl),
-                Hostname = zone.to_string(),
+                Id = list.to_string(),
                 Result = trc::Value::None,
                 Details = element.as_str(),
                 Elapsed = time.elapsed()
@@ -217,14 +227,25 @@ async fn dnsbl_codes(server: &Server, zone: &str, element: Element) -> Option<Ar
         Err(err) => {
             trc::event!(
                 Spam(SpamEvent::DnsblError),
-                Hostname = zone.to_string(),
+                Id = list.to_string(),
                 Elapsed = time.elapsed(),
                 Details = element.as_str(),
-                CausedBy = err
+                CausedBy = redact_query_name(&err, zone)
             );
 
             None
         }
+    }
+}
+
+/// Takes the queried name out of a resolver error, which may quote it.
+fn redact_query_name(err: &str, zone: &str) -> String {
+    let zone = zone.trim_end_matches('.');
+    if zone.is_empty() {
+        err.to_string()
+    } else {
+        err.replace(&format!("{zone}."), "<query>")
+            .replace(zone, "<query>")
     }
 }
 
@@ -273,5 +294,24 @@ async fn resolve_zone(server: &Server, zone: &str) -> Result<DnsblAnswer, String
             expires: Some(Instant::now() + Duration::from_secs(MAX_NEGATIVE_TTL.into())),
         }),
         Err(err) => Err(err.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact_query_name;
+
+    #[test]
+    fn resolver_errors_do_not_keep_the_query_name() {
+        let zone = "2.0.0.127.secretkey123.zen.dq.spamhaus.net";
+        for err in [
+            format!("request timed out for {zone}."),
+            format!("no connections available: {zone}"),
+        ] {
+            let redacted = redact_query_name(&err, &format!("{zone}."));
+            assert!(!redacted.contains("secretkey123"), "{redacted}");
+            assert!(redacted.contains("<query>"), "{redacted}");
+        }
+        assert_eq!(redact_query_name("io error", ""), "io error");
     }
 }
