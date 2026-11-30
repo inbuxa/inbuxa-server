@@ -169,9 +169,9 @@ jobs:
           key: cargo-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ steps.rust.outputs.version }}-
       - run: cargo build -p inbuxa --locked
-      # --no-run: compiles every test target without running them, which
-      # catches a test that no longer builds without needing a store.
-      - run: cargo test --workspace --locked --no-run
+      # Builds every test target and runs the unit tests (about a minute once
+      # built). The tests crate's suites need the stores and run separately.
+      - run: UNIT_TEST_ARGS=--quiet tools/ci/unit-tests.sh
       # The feature set the image and release binaries are built with (see
       # Dockerfile). Default features are RocksDB only, and the other store
       # backends change what compiles: 27.1-rc.45 had green CI and a release
