@@ -807,11 +807,13 @@ mod scan_limit_tests {
 
     #[test]
     fn header_scans_count_against_cpu_limit() {
+        // inbuxa: long fields, so the 4 MiB stays under the mail parser's
+        // cap on fields per part (MAX_HEADERS_PER_PART, 10,000), which
+        // drops the fields past it from what a test sees
+        let filler = format!("X-Filler: {}\r\n", "lorem ipsum ".repeat(40));
         let mut raw = b"From: a@example.org\r\nTo: b@example.org\r\n".to_vec();
         while raw.len() < 4 << 20 {
-            raw.extend_from_slice(
-                b"X-Filler: lorem ipsum dolor sit amet consectetur adipiscing elit\r\n",
-            );
+            raw.extend_from_slice(filler.as_bytes());
         }
         raw.extend_from_slice(b"Subject: hi\r\n\r\nbody\r\n");
 
