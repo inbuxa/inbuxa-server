@@ -28,7 +28,7 @@ impl<T: SessionStream> Session<T> {
 
         let op_start = Instant::now();
         let mailbox = self.state.mailbox();
-        if let Some(message) = mailbox.messages.get(msg.saturating_sub(1) as usize) {
+        if let Some(message) = mailbox.message(msg) {
             if let Some(metadata_) = self
                 .server
                 .store()
