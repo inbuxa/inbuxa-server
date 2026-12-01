@@ -1328,11 +1328,18 @@ impl AsImapDataItem for ArchivedMessageMetadata {
     }
 }
 
+// inbuxa: start and length are u32 values from the client; adding them in u32
+// wrapped near 4 GiB and returned nothing instead of the rest of the message.
+#[inline(always)]
+fn partial_end(start: u32, len: u32, bytes_len: usize) -> usize {
+    std::cmp::min((start as usize).saturating_add(len as usize), bytes_len)
+}
+
 #[inline(always)]
 fn get_partial_bytes(bytes: &[u8], partial: Option<(u32, u32)>) -> &[u8] {
     if let Some((start, end)) = partial {
         bytes
-            .get(start as usize..std::cmp::min((start + end) as usize, bytes.len()))
+            .get(start as usize..partial_end(start, end, bytes.len()))
             .unwrap_or_default()
     } else {
         bytes
@@ -1342,7 +1349,7 @@ fn get_partial_bytes(bytes: &[u8], partial: Option<(u32, u32)>) -> &[u8] {
 #[inline(always)]
 fn get_cow_partial_bytes(bytes: Cow<'_, [u8]>, partial: Option<(u32, u32)>) -> Cow<'_, [u8]> {
     if let Some((start, end)) = partial {
-        let range = start as usize..std::cmp::min((start + end) as usize, bytes.len());
+        let range = start as usize..partial_end(start, end, bytes.len());
         match bytes {
             Cow::Borrowed(bytes) => Cow::Borrowed(bytes.get(range).unwrap_or_default()),
             Cow::Owned(bytes) => Cow::Owned(bytes.get(range).unwrap_or_default().to_vec()),
@@ -1399,6 +1406,26 @@ impl AsImapAddress for ArchivedMetadataHeaderValue {
 #[cfg(test)]
 mod tests {
     use super::AsImapDataItem;
+    use super::{get_cow_partial_bytes, get_partial_bytes};
+    use std::borrow::Cow;
+
+    // inbuxa: <10.4294967295> asks for everything from octet 10 on
+    #[test]
+    fn partial_range_near_4_gib() {
+        let bytes = b"0123456789abcdef";
+        assert_eq!(get_partial_bytes(bytes, Some((10, u32::MAX))), b"abcdef");
+        assert_eq!(get_partial_bytes(bytes, Some((2, 3))), b"234");
+        assert_eq!(get_partial_bytes(bytes, Some((20, u32::MAX))), b"");
+        assert_eq!(get_partial_bytes(bytes, None), bytes);
+        assert_eq!(
+            get_cow_partial_bytes(Cow::Borrowed(bytes), Some((10, u32::MAX))).as_ref(),
+            b"abcdef"
+        );
+        assert_eq!(
+            get_cow_partial_bytes(Cow::Owned(bytes.to_vec()), Some((u32::MAX, u32::MAX))).as_ref(),
+            b""
+        );
+    }
     use email::message::metadata::{
         ArchivedMessageMetadata, DecodedParts, DecodedRawMessage, MessageMetadata,
         MessageMetadataContents, MessageMetadataPart, MetadataPartType,
