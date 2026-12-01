@@ -295,6 +295,7 @@ pub async fn test(test: &mut TestServer) {
     // A tenant admin can't have a secret read from the server's own files
     // or environment, on any object
     tenant_server_secrets(admin, &t_admin, t_id, t_domain).await;
+    tenant_lock_placed_by_server(admin, &t_admin, &t_user).await;
 
     // Acceptance test 4: mail between tenants is delivered (MT-4)
     let mut lmtp = SmtpConnection::connect().await;
@@ -1161,6 +1162,74 @@ pub async fn test(test: &mut TestServer) {
             .assert_destroyed(&[tenant]);
     }
     let _ = u_domain;
+}
+
+/// AL-12: a lock a server administrator placed on a tenant's account is a
+/// server administrator's to change or end; a tenant administrator's own
+/// locks stay its own to change and end.
+async fn tenant_lock_placed_by_server(admin: &Account, t_admin: &Account, t_user: &Account) {
+    async fn lock_set(account: &Account, mut arguments: Value) -> Value {
+        arguments["accountId"] = account.id_string().into();
+        let response = account
+            .jmap_request(
+                &["urn:ietf:params:jmap:core", "urn:inbuxa:jmap"],
+                json!([["inbuxa:AccountLock/set", arguments, "0"]]),
+            )
+            .await;
+        let call = &response.0["methodResponses"][0];
+        assert_eq!(call[0], "inbuxa:AccountLock/set", "{}", response.0);
+        call[1].clone()
+    }
+    let user = t_user.id_string();
+
+    let response = lock_set(
+        admin,
+        json!({"create": {"l": {"accountId": user, "reason": "Held by the server"}}}),
+    )
+    .await;
+    assert_eq!(response["created"]["l"]["id"], user, "AL-12: {response}");
+    let response = lock_set(
+        t_admin,
+        json!({"reason": "Tenant tries", "update": {user: {"delegates": []}}}),
+    )
+    .await;
+    assert_eq!(
+        response["notUpdated"][user]["type"], "forbidden",
+        "AL-12: a tenant administrator changed a server administrator's lock: {response}"
+    );
+    let response = lock_set(
+        t_admin,
+        json!({"reason": "Tenant tries", "destroy": [user]}),
+    )
+    .await;
+    assert_eq!(
+        response["notDestroyed"][user]["type"], "forbidden",
+        "AL-12: a tenant administrator ended a server administrator's lock: {response}"
+    );
+    let response = lock_set(admin, json!({"reason": "Server done", "destroy": [user]})).await;
+    assert_eq!(response["destroyed"][0], user, "AL-12: {response}");
+
+    // A tenant administrator's own lock
+    let response = lock_set(
+        t_admin,
+        json!({"create": {"l": {"accountId": user, "reason": "Offboarding"}}}),
+    )
+    .await;
+    assert_eq!(response["created"]["l"]["id"], user, "AL-12: {response}");
+    let response = lock_set(
+        t_admin,
+        json!({"reason": "Offboarding changes", "update": {user: {"delegates": []}}}),
+    )
+    .await;
+    assert!(
+        response["updated"].get(user).is_some(),
+        "AL-12: a tenant administrator can't change its own lock: {response}"
+    );
+    let response = lock_set(t_admin, json!({"reason": "Back", "destroy": [user]})).await;
+    assert_eq!(
+        response["destroyed"][0], user,
+        "AL-12: a tenant administrator can't end its own lock: {response}"
+    );
 }
 
 /// A tenant's domain orders certificates only for names that are the
