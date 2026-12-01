@@ -16,10 +16,12 @@ use crate::{
     utils::{
         account::Account,
         dns::DnsCache,
+        imap::{AssertResult, ImapConnection, Type},
         server::{TestServer, TestServerBuilder},
         smtp::SmtpConnection,
     },
 };
+use imap_proto::ResponseType;
 use registry::{
     schema::{
         enums::{MtaProtocol, Permission},
@@ -357,6 +359,37 @@ pub async fn test(test: &mut TestServer) {
         "forbidden",
         "test 12: organize deleted mail: {destroyed}"
     );
+
+    // AL-6: nor over IMAP, where moving mail out of the account deletes it
+    // there; moving it within the account and copying it out stay allowed
+    let mut imap = ImapConnection::connect(b"_x ").await;
+    imap.assert_read(Type::Untagged, ResponseType::Ok).await;
+    imap.authenticate("delegate@example.com", DELEGATE_SECRET)
+        .await;
+    imap.send("SELECT \"Shared Folders/owner@example.com/INBOX/Reviewed\"")
+        .await;
+    imap.assert_read(Type::Tagged, ResponseType::Ok).await;
+    imap.send("UID MOVE 1:* INBOX").await;
+    imap.assert_read(Type::Tagged, ResponseType::No)
+        .await
+        .assert_contains("NOPERM");
+    let (_, kept) = delegate
+        .call(
+            "Email/get",
+            json!({"accountId": owner_id, "ids": [email_id], "properties": ["mailboxIds"]}),
+        )
+        .await;
+    assert_eq!(
+        kept["list"][0]["mailboxIds"][folder.as_str()],
+        true,
+        "AL-6: an organize delegate moved mail out of the account over IMAP: {kept}"
+    );
+    imap.send("UID COPY 1:* INBOX").await;
+    imap.assert_read(Type::Tagged, ResponseType::Ok).await;
+    imap.send("UID MOVE 1:* \"Shared Folders/owner@example.com/INBOX\"")
+        .await;
+    imap.assert_read(Type::Tagged, ResponseType::Ok).await;
+    imap.send("LOGOUT").await;
 
     // AL-8: no sending without send-as
     let (name, _) = delegate
