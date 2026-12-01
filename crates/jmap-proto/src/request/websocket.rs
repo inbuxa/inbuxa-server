@@ -10,7 +10,11 @@ use super::Request;
 use crate::{
     error::request::{RequestError, RequestErrorType, RequestLimitError},
     object::AnyId,
-    request::{Call, deserialize::DeserializeArguments, parser::is_json},
+    request::{
+        Call,
+        deserialize::DeserializeArguments,
+        parser::{is_json, parse_error_details},
+    },
     response::{Response, ResponseMethod, serialize::serialize_hex, status::PushObject},
 };
 use serde::{
@@ -134,9 +138,10 @@ impl<'x> WebSocketMessage<'x> {
                     Err(trc::JmapEvent::NotJson.into_err().details(err.to_string()))
                 }
                 Err(err) => Err(with_request_id(
-                    trc::JmapEvent::NotRequest
-                        .into_err()
-                        .details(format!("Invalid WebSocket JMAP request {err}")),
+                    trc::JmapEvent::NotRequest.into_err().details(format!(
+                        "Invalid WebSocket JMAP request {}",
+                        parse_error_details(err)
+                    )),
                     message_id(json),
                 )),
             }
