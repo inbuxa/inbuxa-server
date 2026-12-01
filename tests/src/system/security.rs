@@ -1235,3 +1235,44 @@ async fn get_scan_path(path: &str, site: Option<&str>) -> Result<u16, String> {
         status => Ok(status),
     }
 }
+
+// inbuxa: #640 R-F173: the daily clean-up forgets the expired bans held in
+// memory too, not just their records; a long scan left one entry per
+// address ever banned until a restart
+#[tokio::test(flavor = "multi_thread")]
+pub async fn ip_ban_purge_test() {
+    let test = crate::utils::server::TestServerBuilder::new("ip_ban_purge_test")
+        .await
+        .build()
+        .await;
+    let server = test.server.clone();
+    let ended = std::net::IpAddr::from(Ipv4Addr::new(192, 0, 2, 1));
+    let lasting = std::net::IpAddr::from(Ipv4Addr::new(192, 0, 2, 2));
+    server
+        .block_ip_for(ended, BlockReason::AuthFailure, Some(1))
+        .await
+        .unwrap();
+    server
+        .block_ip_for(lasting, BlockReason::AuthFailure, Some(3600))
+        .await
+        .unwrap();
+    assert!(server.is_ip_blocked(ended) && server.is_ip_blocked(lasting));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    server.purge_expired_blocked_ips().await.unwrap();
+    let held = server
+        .inner
+        .data
+        .blocked_ips
+        .read()
+        .blocked_ip_addresses
+        .iter()
+        .map(|entry| entry.ip)
+        .collect::<Vec<_>>();
+    assert_eq!(held, vec![lasting], "only the ban still running is held");
+    assert!(server.is_ip_blocked(lasting));
+
+    if test.is_reset() {
+        test.temp_dir.delete();
+    }
+}
