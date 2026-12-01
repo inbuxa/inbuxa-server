@@ -29,6 +29,10 @@ pub(crate) struct BroadcastBatch<T> {
 }
 
 const MAX_BATCH_SIZE: usize = 100;
+// inbuxa: no length or count in a cluster message can be larger than this
+// (NATS's default largest message); one that claims more is malformed and
+// is dropped before anything is allocated for it
+const MAX_MESSAGE_SIZE: usize = 1024 * 1024;
 pub(crate) const BROADCAST_TOPIC: &str = "stwt.agora";
 
 impl BroadcastBatch<Vec<BroadcastEvent>> {
@@ -185,18 +189,8 @@ where
                     let account_id = self.messages.next_leb128().ok_or(())?;
                     let event_id = self.messages.next_leb128().ok_or(())?;
                     let recurrence_id = self.messages.next_leb128::<u64>().ok_or(())? as i64;
-                    let uid_len = self.messages.next_leb128::<usize>().ok_or(())?;
-                    let mut uid_bytes = vec![0u8; uid_len];
-                    for byte in uid_bytes.iter_mut() {
-                        *byte = self.messages.next().ok_or(())?.borrow().to_owned();
-                    }
-                    let uid = String::from_utf8(uid_bytes).map_err(|_| ())?;
-                    let alert_id_len = self.messages.next_leb128::<usize>().ok_or(())?;
-                    let mut alert_id_bytes = vec![0u8; alert_id_len];
-                    for byte in alert_id_bytes.iter_mut() {
-                        *byte = self.messages.next().ok_or(())?.borrow().to_owned();
-                    }
-                    let alert_id = String::from_utf8(alert_id_bytes).map_err(|_| ())?;
+                    let uid = String::from_utf8(self.next_bytes()?).map_err(|_| ())?;
+                    let alert_id = String::from_utf8(self.next_bytes()?).map_err(|_| ())?;
                     Ok(Some(BroadcastEvent::PushNotification(
                         PushNotification::CalendarAlert(CalendarAlert {
                             account_id,
@@ -250,7 +244,12 @@ where
                 }
                 7 => {
                     let count = self.messages.next_leb128::<usize>().ok_or(())?;
-                    let mut items = Vec::with_capacity(count);
+                    // inbuxa: the count is the sender's word; size by what a
+                    // batch holds, and let the items that are there grow it
+                    if count > MAX_MESSAGE_SIZE {
+                        return Err(());
+                    }
+                    let mut items = Vec::with_capacity(count.min(MAX_BATCH_SIZE));
                     for _ in 0..count {
                         let marker = self.messages.next().ok_or(())?.borrow().to_owned();
                         let id = self.messages.next_leb128::<u32>().ok_or(())?;
@@ -298,10 +297,110 @@ where
             Ok(None)
         }
     }
+
+    // inbuxa: a length-prefixed string's bytes, taken from what the message
+    // holds rather than allocated up front from the length it claims
+    fn next_bytes(&mut self) -> Result<Vec<u8>, ()> {
+        let len = self.messages.next_leb128::<usize>().ok_or(())?;
+        if len > MAX_MESSAGE_SIZE {
+            return Err(());
+        }
+        let bytes = self
+            .messages
+            .by_ref()
+            .take(len)
+            .map(|byte| *byte.borrow())
+            .collect::<Vec<u8>>();
+        if bytes.len() == len {
+            Ok(bytes)
+        } else {
+            Err(())
+        }
+    }
 }
 
 impl<T> BroadcastBatch<T> {
     pub fn new(messages: T) -> Self {
         Self { messages }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decode(payload: &[u8]) -> Result<Vec<BroadcastEvent>, ()> {
+        let mut batch = BroadcastBatch::new(payload.iter());
+        assert_eq!(batch.node_id(), Some(7));
+        let mut events = Vec::new();
+        while let Some(event) = batch.next_event()? {
+            events.push(event);
+        }
+        Ok(events)
+    }
+
+    #[test]
+    fn calendar_alert_round_trips() {
+        let mut batch = BroadcastBatch::init();
+        batch.insert(BroadcastEvent::PushNotification(
+            PushNotification::CalendarAlert(CalendarAlert {
+                account_id: 1,
+                event_id: 2,
+                recurrence_id: Some(3),
+                uid: "uid-1".into(),
+                alert_id: "alert-1".into(),
+            }),
+        ));
+        batch.insert(BroadcastEvent::CacheInvalidate(vec![
+            CacheInvalidation::Account(4),
+            CacheInvalidation::DomainNegative,
+        ]));
+        let events = decode(&batch.serialize(7)).unwrap();
+        assert_eq!(events.len(), 2);
+        match &events[0] {
+            BroadcastEvent::PushNotification(PushNotification::CalendarAlert(alert)) => {
+                assert_eq!(alert.uid, "uid-1");
+                assert_eq!(alert.alert_id, "alert-1");
+                assert_eq!(alert.recurrence_id, Some(3));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(&events[1], BroadcastEvent::CacheInvalidate(items) if items.len() == 2));
+    }
+
+    // A length or count far past what the message holds is refused, not
+    // allocated.
+    #[test]
+    fn huge_lengths_are_refused() {
+        let header = |kind: u8| {
+            let mut payload = Vec::new();
+            let _ = payload.write_leb128(7u16);
+            payload.push(kind);
+            payload
+        };
+
+        // A calendar alert whose uid claims usize::MAX bytes.
+        let mut payload = header(1);
+        let _ = payload.write_leb128(1u32);
+        let _ = payload.write_leb128(2u32);
+        let _ = payload.write_leb128(0u64);
+        let _ = payload.write_leb128(usize::MAX);
+        payload.extend_from_slice(b"uid");
+        assert!(decode(&payload).is_err());
+
+        // One whose uid claims more bytes than follow.
+        let mut payload = header(1);
+        let _ = payload.write_leb128(1u32);
+        let _ = payload.write_leb128(2u32);
+        let _ = payload.write_leb128(0u64);
+        let _ = payload.write_leb128(10usize);
+        payload.extend_from_slice(b"uid");
+        assert!(decode(&payload).is_err());
+
+        // A cache invalidation that claims usize::MAX items.
+        let mut payload = header(7);
+        let _ = payload.write_leb128(usize::MAX);
+        payload.extend_from_slice(&[3, 4]);
+        assert!(decode(&payload).is_err());
     }
 }
