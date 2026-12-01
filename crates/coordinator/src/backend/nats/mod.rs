@@ -91,7 +91,7 @@ impl NatsPubSub {
         let addresses = config.addresses.into_inner();
         let named = addresses
             .iter()
-            .map(|a| a.to_string())
+            .map(|a| shown_address(a))
             .collect::<Vec<_>>()
             .join(", ");
         let timeout = config.timeout_connection.into_inner();
@@ -159,6 +159,27 @@ impl NatsPubSub {
             self.client.connection_state(),
             async_nats::connection::State::Connected
         )
+    }
+}
+
+/// inbuxa: a server address as `--check` prints it: the password in
+/// `user:password@` is masked, and so is a token given as `token@`.
+fn shown_address(address: &str) -> String {
+    if let Some(masked) = trc::redact::redact_url(address) {
+        return masked;
+    }
+    let start = address.find("://").map_or(0, |at| at + 3);
+    let end = address[start..]
+        .find('/')
+        .map_or(address.len(), |end| start + end);
+    match address[start..end].rfind('@') {
+        Some(at) if &address[start..start + at] != trc::redact::REDACTED => format!(
+            "{}{}{}",
+            &address[..start],
+            trc::redact::REDACTED,
+            &address[start + at..]
+        ),
+        _ => address.to_string(),
     }
 }
 
@@ -282,5 +303,25 @@ mod tests {
         assert_eq!(*watcher.borrow(), 1);
         reporter.report(async_nats::Event::Connected);
         assert_eq!(*watcher.borrow(), 2);
+    }
+
+    // inbuxa: `--check` prints the addresses it tried; credentials in them
+    // are masked
+    #[test]
+    fn addresses_are_shown_without_credentials() {
+        for (address, shown) in [
+            (
+                "nats://app:nats-secret@nats.example:4222",
+                "nats://app:[redacted]@nats.example:4222",
+            ),
+            (
+                "tls://nats-token@nats.example:4222",
+                "tls://[redacted]@nats.example:4222",
+            ),
+            ("nats.example:4222", "nats.example:4222"),
+            ("nats://nats.example:4222", "nats://nats.example:4222"),
+        ] {
+            assert_eq!(shown_address(address), shown);
+        }
     }
 }
