@@ -763,6 +763,13 @@ pub async fn audit_log_tests() {
         .await
         .with_default_listeners()
         .await
+        // inbuxa: tests 3b and 3c share with accounts the sharer has nothing
+        // else to do with, as system_tests() allows too
+        .with_object(registry::schema::structs::Sharing {
+            allow_directory_queries: true,
+            ..Default::default()
+        })
+        .await
         .build()
         .await;
     let admin = test.create_admin_account("admin@example.org").await;
