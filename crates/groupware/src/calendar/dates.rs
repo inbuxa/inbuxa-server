@@ -213,24 +213,38 @@ impl CalendarEventData {
                 .push(start_timestamp_naive);
         }
 
+        // inbuxa: a stored base_offset of 0 means "no time range"
+        // (event_range), so a base of exactly 0 (an event starting
+        // 1970-01-01T00:00 local) is stored as -1. Instances are offsets from
+        // it, so they read back the same.
+        let base_offset = match ranges.base_offset {
+            Some(0) => -1,
+            Some(base_offset) => base_offset,
+            None => 0,
+        };
+        let min_time_utc = ranges.min_time_utc.unwrap_or_default();
+        let max_time_utc = ranges.max_time_utc.unwrap_or_default();
+
         let mut events = Vec::with_capacity(groups.len());
         for ((start_tz, end_tz, id, duration), mut instances) in groups {
             instances.sort_unstable();
-            instances.truncate(instances.partition_point(|instance| {
-                instance.saturating_sub(ranges.base_offset) <= MAX_TIME_SPAN
-            }));
+            instances.truncate(
+                instances.partition_point(|instance| {
+                    instance.saturating_sub(base_offset) <= MAX_TIME_SPAN
+                }),
+            );
 
             let instances = match instances.len() {
                 0 => continue,
                 1 => KeySerializer::new(std::mem::size_of::<u32>())
-                    .write_leb128((instances[0] - ranges.base_offset) as u32)
+                    .write_leb128((instances[0] - base_offset) as u32)
                     .finalize(),
                 len => {
                     // Bitpack instances
                     let mut instance_offsets = Vec::with_capacity(len);
                     for instance in instances {
-                        debug_assert!(instance >= ranges.base_offset);
-                        instance_offsets.push((instance - ranges.base_offset) as u32);
+                        debug_assert!(instance >= base_offset);
+                        instance_offsets.push((instance - base_offset) as u32);
                     }
 
                     KeySerializer::new(instance_offsets.len() * std::mem::size_of::<u32>())
@@ -270,10 +284,9 @@ impl CalendarEventData {
                 .flatten()
                 .collect::<Vec<_>>()
                 .into_boxed_slice(),
-            base_offset: ranges.base_offset,
-            base_time_utc: (ranges.min_time_utc - ranges.base_offset).clamp(0, MAX_TIME_SPAN)
-                as u32,
-            duration: (ranges.max_time_utc - ranges.min_time_utc).clamp(0, MAX_TIME_SPAN) as u32,
+            base_offset,
+            base_time_utc: (min_time_utc - base_offset).clamp(0, MAX_TIME_SPAN) as u32,
+            duration: (max_time_utc - min_time_utc).clamp(0, MAX_TIME_SPAN) as u32,
         }
     }
 
@@ -286,31 +299,26 @@ impl CalendarEventData {
     }
 }
 
+// inbuxa: None until the first event, not 0: 0 is 1970-01-01T00:00, a
+// time an event can have (holiday calendars often start there), and a later
+// event replaced it, leaving earlier instances below the base
 #[derive(Default, Debug)]
 struct TimeRanges {
-    max_time_utc: i64,
-    min_time_utc: i64,
-    base_offset: i64,
+    max_time_utc: Option<i64>,
+    min_time_utc: Option<i64>,
+    base_offset: Option<i64>,
 }
 
 impl TimeRanges {
     pub fn update_base_offset(&mut self, t1: i64, t2: i64) {
         let offset = std::cmp::min(t1, t2);
-        if offset < self.base_offset || self.base_offset == 0 {
-            self.base_offset = offset;
-        }
+        self.base_offset = Some(self.base_offset.map_or(offset, |base| base.min(offset)));
     }
 
     pub fn update_utc_min_max(&mut self, min: i64, max: i64) {
-        if min < self.min_time_utc || self.min_time_utc == 0 {
-            self.min_time_utc = min;
-        }
-        if max > self.max_time_utc {
-            self.max_time_utc = max;
-        }
-        if min < self.base_offset || self.base_offset == 0 {
-            self.base_offset = min;
-        }
+        self.min_time_utc = Some(self.min_time_utc.map_or(min, |m| m.min(min)));
+        self.max_time_utc = Some(self.max_time_utc.map_or(max, |m| m.max(max)));
+        self.base_offset = Some(self.base_offset.map_or(min, |base| base.min(min)));
     }
 }
 

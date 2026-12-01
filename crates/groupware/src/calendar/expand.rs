@@ -632,4 +632,44 @@ mod tests {
             )
         );
     }
+
+    // A series starting 1970-01-01T00:00 put its first instance at offset 0,
+    // which read as "no base yet", so a later event's start replaced the base
+    // and that instance was stored below it, read back 136 years later
+    #[test]
+    fn a_series_starting_at_the_epoch_keeps_its_instances() {
+        let data = event_data(concat!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n",
+            "BEGIN:VEVENT\r\nUID:new-year@example.com\r\nDTSTAMP:20270101T000000Z\r\n",
+            "DTSTART;VALUE=DATE:19700101\r\nDTEND;VALUE=DATE:19700102\r\n",
+            "RRULE:FREQ=YEARLY;COUNT=3\r\nEND:VEVENT\r\n",
+            "BEGIN:VEVENT\r\nUID:epiphany@example.com\r\nDTSTAMP:20270101T000000Z\r\n",
+            "DTSTART;VALUE=DATE:19700106\r\nDTEND;VALUE=DATE:19700107\r\n",
+            "END:VEVENT\r\nEND:VCALENDAR\r\n",
+        ));
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&data).unwrap();
+        let archived =
+            rkyv::access::<ArchivedCalendarEventData, rkyv::rancor::Error>(&bytes).unwrap();
+        let mut starts = archived
+            .expand(Tz::UTC, TimeRange::new(i64::MIN, i64::MAX))
+            .expect("expansion")
+            .into_iter()
+            .map(|e| (e.comp_id, e.start))
+            .collect::<Vec<_>>();
+        starts.sort_unstable();
+        let new_year = |year| naive(year, 1, 1, 0, 0, 0);
+        assert_eq!(
+            starts,
+            [
+                (1, new_year(1970)),
+                (1, new_year(1971)),
+                (1, new_year(1972)),
+                (2, naive(1970, 1, 6, 0, 0, 0)),
+            ]
+        );
+        assert_eq!(
+            archived.event_range(),
+            Some((0, (naive(1972, 1, 2, 0, 0, 0)) as u32))
+        );
+    }
 }
