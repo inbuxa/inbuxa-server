@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::utils::server::{DestroyAllMailboxes, TestServer, TestServerBuilder};
@@ -225,7 +227,14 @@ async fn email_tests(test: &TestServer) {
             .iter()
             .map(|m| m.document_id)
             .collect::<RoaringBitmap>();
-        assert_eq!(mailbox_ids.len(), 8);
+        // inbuxa: the default folder list grew an Archive folder (#374), so
+        // derive the expected count from it instead of a fixed number.
+        assert_eq!(
+            mailbox_ids.len() as usize,
+            server.core.email.default_folders.len() + mailboxes.len(),
+            "{:#?}",
+            cache.mailboxes.items
+        );
 
         for mailbox in mailboxes.iter() {
             let mailbox_id = Id::from_str(mailbox).unwrap().document_id();
@@ -358,21 +367,22 @@ async fn mailbox_tests(test: &TestServer) {
     join_all(futures).await;
 
     test.wait_for_tasks().await;
-    for mailbox_id in client
-        .mailbox_query(None::<mailbox::query::Filter>, None::<Vec<_>>)
-        .await
-        .unwrap()
-        .take_ids()
-    {
-        let _ = client.mailbox_move(&mailbox_id, None::<String>).await;
-    }
-    for mailbox_id in client
-        .mailbox_query(None::<mailbox::query::Filter>, None::<Vec<_>>)
-        .await
-        .unwrap()
-        .take_ids()
-    {
-        let _ = client.mailbox_destroy(&mailbox_id, true).await;
+    // inbuxa: destroy children before their parents. Moving every mailbox to
+    // the root first fails whenever a child shares a root mailbox's name (the
+    // test creates both "test2" and "test1/test2"), and the parents then
+    // refuse to go with mailboxHasChild. Deletes spawned above may still be
+    // landing, so errors are ignored and the pass repeats.
+    for _ in 0..5 {
+        let mut request = client.build();
+        request.query_mailbox().arguments().sort_as_tree(true);
+        let mut ids = request.send_query_mailbox().await.unwrap().take_ids();
+        if ids.is_empty() {
+            break;
+        }
+        ids.reverse();
+        for mailbox_id in ids {
+            let _ = client.mailbox_destroy(&mailbox_id, true).await;
+        }
     }
     test.assert_is_empty().await;
 }
