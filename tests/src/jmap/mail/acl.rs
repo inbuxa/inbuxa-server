@@ -469,6 +469,23 @@ pub async fn test(test: &TestServer) {
         .unwrap()
         .take_id();
 
+    // inbuxa: creating a sub-mailbox doesn't let John decide who has it,
+    // without the right to share its parent
+    let response = john
+        .jmap_method_call(
+            "Mailbox/set",
+            json!({"accountId": jane.id_string(), "create": {"c": {
+                "name": "John's shared mailbox", "parentId": inbox_id,
+                "shareWith": {bill.id_string(): {"mayReadItems": true,
+                    "mayAddItems": true}}}}}),
+        )
+        .await
+        .0;
+    assert_eq!(
+        response["methodResponses"][0][1]["notCreated"]["c"]["type"], "forbidden",
+        "a sub-mailbox was shared without the Share right on its parent: {response}"
+    );
+
     // Try renaming a mailbox
     assert_forbidden(
         john_client
@@ -633,6 +650,31 @@ pub async fn test(test: &TestServer) {
         .mailbox_update_acl(&inbox_id, bill.id_string(), [ACL::ReadItems])
         .await
         .unwrap();
+
+    // inbuxa: with the right to share the parent, John shares a sub-mailbox
+    // he creates, but with no right he doesn't hold there
+    let response = john
+        .jmap_method_call(
+            "Mailbox/set",
+            json!({"accountId": jane.id_string(), "create": {
+                "beyond": {"name": "Beyond", "parentId": inbox_id,
+                    "shareWith": {bill.id_string(): {"mayReadItems": true, "mayDelete": true}}},
+                "held": {"name": "Held", "parentId": inbox_id,
+                    "shareWith": {bill.id_string(): {"mayReadItems": true}}}}}),
+        )
+        .await
+        .0;
+    assert_eq!(
+        response["methodResponses"][0][1]["notCreated"]["beyond"]["type"], "forbidden",
+        "a sub-mailbox was shared with a right its creator doesn't hold: {response}"
+    );
+    let held_id = response["methodResponses"][0][1]["created"]["held"]["id"]
+        .as_str()
+        .unwrap_or_else(|| {
+            panic!("a sub-mailbox couldn't be shared with the Share right: {response}")
+        })
+        .to_string();
+    jane_client.mailbox_destroy(&held_id, true).await.unwrap();
     assert_eq!(
         bill_client
             .set_default_account_id(jane.id_string())
