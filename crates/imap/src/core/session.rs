@@ -159,6 +159,7 @@ impl<T: SessionStream> Session<T> {
         let (stream_rx, stream_tx) = tokio::io::split(session.stream);
 
         Ok(Session {
+            raw_input: Default::default(),
             // inbuxa: the full request size only applies after sign-in
             receiver: Receiver::with_max_request_size(
                 server
@@ -234,6 +235,7 @@ impl<T: SessionStream> Session<T> {
             });
 
         Ok(Session {
+            raw_input: Default::default(),
             server: self.server,
             instance: self.instance,
             receiver,

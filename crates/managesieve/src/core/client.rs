@@ -277,12 +277,20 @@ impl<T: AsyncWrite + AsyncRead + Unpin> Session<T> {
                 .caused_by(trc::location!())
         })?;
 
-        trc::event!(
-            ManageSieve(trc::ManageSieveEvent::RawInput),
-            SpanId = self.session_id,
-            Size = len,
-            Contents = trc::Value::from_maybe_string(bytes.get(0..len).unwrap_or_default()),
-        );
+        // inbuxa: without the credentials of AUTHENTICATE and the SASL
+        // responses that follow it
+        if let Some(contents) = self.raw_input.contents(
+            trc::EventType::ManageSieve(trc::ManageSieveEvent::RawInput),
+            bytes.get(0..len).unwrap_or_default(),
+            self.receiver.request.command == Command::Authenticate,
+        ) {
+            trc::event!(
+                ManageSieve(trc::ManageSieveEvent::RawInput),
+                SpanId = self.session_id,
+                Size = len,
+                Contents = contents,
+            );
+        }
 
         Ok(len)
     }
