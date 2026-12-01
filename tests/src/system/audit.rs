@@ -12,7 +12,10 @@ use crate::utils::{
     account::Account,
     server::{TestServer, TestServerBuilder},
 };
-use inbuxa_features::audit::{EntryId, log};
+use inbuxa_features::audit::{
+    Action, Actor, AuditLog, EntryId, Outcome, Record, Target,
+    log::{self, Filter},
+};
 use registry::{
     schema::{
         prelude::{ObjectType, Property},
@@ -765,6 +768,112 @@ pub async fn audit_log_tests() {
     let admin = test.create_admin_account("admin@example.org").await;
     test.insert_account(admin);
     self::test(&mut test).await;
+    if test.is_reset() {
+        test.temp_dir.delete();
+    }
+}
+
+/// #640 R-F78: a query holds a page of the time index at a time and stops
+/// once its page of ids is full; a total over a time range is counted from
+/// the index, and only a filter on what's in the events loads them all.
+/// Runs alone: `cargo test -p tests audit_query_cost -- --ignored`.
+#[ignore]
+#[tokio::test(flavor = "multi_thread")]
+pub async fn audit_query_cost() {
+    let test = TestServerBuilder::new("audit_query_cost")
+        .await
+        .build()
+        .await;
+    let store = test.server.store();
+    const BASE: u64 = 4_000_000_000_000;
+    const EVENTS: usize = 2_500;
+    let appender = AuditLog::new();
+    for i in 0..EVENTS {
+        let record = Record {
+            at: BASE + i as u64,
+            actor: Actor::system("query-test"),
+            via: None,
+            remote_ip: None,
+            action: Action::Update,
+            target: Target {
+                kind: "x:QueryTest".to_string(),
+                id: Some(i.to_string()),
+                name: None,
+                account_id: None,
+                tenant_id: (i % 5 == 0).then_some(7_777),
+            },
+            changes: Vec::new(),
+            details: None,
+            reason: None,
+            outcome: Outcome::success(),
+        };
+        appender.append(store, 4_093, &record).await.unwrap();
+    }
+    let at = async |id: EntryId| log::get(store, id).await.unwrap().unwrap().at;
+    let range = Filter {
+        after: Some(BASE),
+        before: Some(BASE + EVENTS as u64),
+        ..Default::default()
+    };
+
+    // A page and its total
+    let (page, total, cost) = log::query_with_cost(store, &range, 0, 50, true)
+        .await
+        .unwrap();
+    println!("time range, page and total: {cost:?}");
+    assert_eq!((page.len(), total), (50, EVENTS));
+    assert_eq!(at(page[0]).await, BASE + EVENTS as u64 - 1);
+    assert_eq!(at(page[49]).await, BASE + EVENTS as u64 - 50);
+    assert_eq!(cost.keys_read, EVENTS);
+    assert!(cost.keys_held <= 1_000, "{cost:?}");
+    assert_eq!(cost.records_loaded, 50, "{cost:?}");
+    assert_eq!(
+        log::query(store, &range, 0, 50, true).await.unwrap(),
+        (page.clone(), EVENTS)
+    );
+
+    // The same page without a total stops there
+    let (same, _, cost) = log::query_with_cost(store, &range, 0, 50, false)
+        .await
+        .unwrap();
+    println!("time range, page only: {cost:?}");
+    assert_eq!(same, page);
+    assert!(cost.keys_read <= 1_000, "{cost:?}");
+    assert_eq!(cost.records_loaded, 50, "{cost:?}");
+
+    // A deep position loads only what it returns
+    let (oldest, total, cost) = log::query_with_cost(store, &range, EVENTS - 10, 50, true)
+        .await
+        .unwrap();
+    println!("time range, deep position: {cost:?}");
+    assert_eq!((oldest.len(), total), (10, EVENTS));
+    assert_eq!(at(oldest[9]).await, BASE);
+    assert_eq!(cost.records_loaded, 10, "{cost:?}");
+
+    // A tenant's total has to load every event in the range, still a page
+    // of keys at a time
+    let tenant = Filter {
+        tenant_id: Some(7_777),
+        ..range.clone()
+    };
+    let (page, total, cost) = log::query_with_cost(store, &tenant, 0, 50, true)
+        .await
+        .unwrap();
+    println!("tenant, page and total: {cost:?}");
+    assert_eq!((page.len(), total), (50, EVENTS / 5));
+    assert_eq!(at(page[0]).await, BASE + EVENTS as u64 - 5);
+    assert!(cost.keys_held <= 1_000, "{cost:?}");
+    assert_eq!(cost.records_loaded, EVENTS, "{cost:?}");
+
+    // and without the total, it stops at the 50th match, 250 events in
+    let (same, _, cost) = log::query_with_cost(store, &tenant, 0, 50, false)
+        .await
+        .unwrap();
+    println!("tenant, page only: {cost:?}");
+    assert_eq!(same, page);
+    assert!(cost.keys_read <= 1_000, "{cost:?}");
+    assert_eq!(cost.records_loaded, 250, "{cost:?}");
+
     if test.is_reset() {
         test.temp_dir.delete();
     }
