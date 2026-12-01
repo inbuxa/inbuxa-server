@@ -6,7 +6,7 @@
  * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
-use super::backup::{MAGIC_MARKER, S3_EXPORT_MANIFEST};
+use super::backup::{EXPORT_UNFINISHED, MAGIC_MARKER, S3_EXPORT_MANIFEST};
 use crate::{Core, DATABASE_SCHEMA_VERSION};
 use lz4_flex::frame::FrameDecoder;
 use registry::{
@@ -45,15 +45,19 @@ impl Core {
 
         // Backup the core
         let paths = if src.is_dir() {
-            let mut paths = Vec::new();
-            for entry in std::fs::read_dir(&src).failed("Failed to read directory") {
-                let entry = entry.failed("Failed to read entry");
-                let path = entry.path();
-                if path.is_file() {
-                    paths.push(path);
+            match dir_export_files(&src) {
+                Ok(DirExport::Finished(paths)) => paths,
+                Ok(DirExport::Unchecked(paths)) => {
+                    eprintln!(
+                        "Warning: {} has no {S3_EXPORT_MANIFEST}: it was made by an earlier \
+                         release, so whether it finished can't be checked. Every file in it is \
+                         imported as it is.",
+                        src.display()
+                    );
+                    paths
                 }
+                Err(err) => failed(&format!("Import failed: {err}")),
             }
-            paths
         } else {
             vec![src]
         };
@@ -97,33 +101,13 @@ impl Core {
             }
             Err(err) => failed(&format!("Import failed: {err}")),
         };
-        let manifest: serde_json::Value = serde_json::from_slice(&manifest)
-            .unwrap_or_else(|err| failed(&format!("Import failed: {S3_EXPORT_MANIFEST}: {err}")));
-        let sources = manifest["files"]
-            .as_array()
-            .unwrap_or_else(|| {
-                failed(&format!(
-                    "Import failed: {S3_EXPORT_MANIFEST} lists no files"
-                ))
-            })
-            .iter()
-            .map(|file| {
-                let name = file["name"].as_str().unwrap_or_default();
-                let subspace = file["subspace"].as_u64().and_then(|s| u8::try_from(s).ok());
-                match (name, subspace) {
-                    (name, Some(subspace))
-                        if name.starts_with("subspace_") && !name.contains('/') =>
-                    {
-                        Source::S3 {
-                            transfer: transfer.clone(),
-                            name: name.to_string(),
-                            subspace,
-                        }
-                    }
-                    _ => failed(&format!(
-                        "Import failed: {S3_EXPORT_MANIFEST}: a bad file entry: {file}"
-                    )),
-                }
+        let sources = manifest_files(&manifest)
+            .unwrap_or_else(|err| failed(&format!("Import failed: {err}")))
+            .into_iter()
+            .map(|file| Source::S3 {
+                transfer: transfer.clone(),
+                name: file.name,
+                subspace: file.subspace,
             })
             .collect::<Vec<_>>();
         self.restore_sources(sources).await
@@ -277,6 +261,108 @@ impl Core {
         );
 
         queued
+    }
+}
+
+/// inbuxa: one file an export's manifest lists
+struct ManifestFile {
+    name: String,
+    subspace: u8,
+    bytes: Option<u64>,
+}
+
+/// inbuxa: K-C11: the files an export's manifest lists
+fn manifest_files(manifest: &[u8]) -> Result<Vec<ManifestFile>, String> {
+    let manifest: serde_json::Value =
+        serde_json::from_slice(manifest).map_err(|err| format!("{S3_EXPORT_MANIFEST}: {err}"))?;
+    manifest["files"]
+        .as_array()
+        .ok_or_else(|| format!("{S3_EXPORT_MANIFEST} lists no files"))?
+        .iter()
+        .map(|file| {
+            let name = file["name"].as_str().unwrap_or_default();
+            let subspace = file["subspace"].as_u64().and_then(|s| u8::try_from(s).ok());
+            match (name, subspace) {
+                (name, Some(subspace))
+                    if name.starts_with("subspace_")
+                        && !name.contains('/')
+                        && !name.contains('\\') =>
+                {
+                    Ok(ManifestFile {
+                        name: name.to_string(),
+                        subspace,
+                        bytes: file["bytes"].as_u64(),
+                    })
+                }
+                _ => Err(format!("{S3_EXPORT_MANIFEST}: a bad file entry: {file}")),
+            }
+        })
+        .collect()
+}
+
+/// inbuxa: #640 R-F171: what an export directory holds
+#[derive(Debug, PartialEq, Eq)]
+enum DirExport {
+    /// The files its manifest lists, each there and of the size written
+    Finished(Vec<PathBuf>),
+    /// An export by an earlier release, which wrote no manifest: every
+    /// file in it, as the import always took them
+    Unchecked(Vec<PathBuf>),
+}
+
+/// inbuxa: #640 R-F171: the files to import from an export directory. An
+/// export that was cut short (its unfinished mark still there, a listed file
+/// missing or of another size) is refused: imported, it would make a store
+/// with data missing and say nothing.
+fn dir_export_files(src: &Path) -> Result<DirExport, String> {
+    match std::fs::read(src.join(S3_EXPORT_MANIFEST)) {
+        Ok(manifest) => {
+            let mut paths = Vec::new();
+            for file in manifest_files(&manifest)? {
+                let path = src.join(&file.name);
+                let size = std::fs::metadata(&path)
+                    .map_err(|err| {
+                        format!(
+                            "{} is listed in {S3_EXPORT_MANIFEST} but can't be read ({err}): the \
+                             export is incomplete",
+                            path.display()
+                        )
+                    })?
+                    .len();
+                if let Some(bytes) = file.bytes
+                    && bytes != size
+                {
+                    return Err(format!(
+                        "{} is {size} bytes, but {S3_EXPORT_MANIFEST} says {bytes}: the file was \
+                         cut short or changed after the export",
+                        path.display()
+                    ));
+                }
+                paths.push(path);
+            }
+            Ok(DirExport::Finished(paths))
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            if src.join(EXPORT_UNFINISHED).exists() {
+                return Err(format!(
+                    "the export in {} did not finish (it has no {S3_EXPORT_MANIFEST}, and \
+                     {EXPORT_UNFINISHED} is still there). Export again.",
+                    src.display()
+                ));
+            }
+            let mut paths = Vec::new();
+            for entry in std::fs::read_dir(src).map_err(|err| err.to_string())? {
+                let path = entry.map_err(|err| err.to_string())?.path();
+                if path.is_file() {
+                    paths.push(path);
+                }
+            }
+            Ok(DirExport::Unchecked(paths))
+        }
+        Err(err) => Err(format!(
+            "can't read {}: {err}",
+            src.join(S3_EXPORT_MANIFEST).display()
+        )),
     }
 }
 
@@ -520,8 +606,12 @@ impl KeyValueReader {
 
         for shift in [0, 7, 14, 21, 28] {
             if let Err(err) = self.file.read_exact(&mut buf) {
-                if err.kind() == ErrorKind::UnexpectedEof {
+                // inbuxa: #640 R-F171: the file may end between records, not
+                // inside one
+                if err.kind() == ErrorKind::UnexpectedEof && shift == 0 {
                     return None;
+                } else if err.kind() == ErrorKind::UnexpectedEof {
+                    failed("Failed to read file: it ends inside a record (cut short?)");
                 } else {
                     failed(&format!("Failed to read file: {err:?}"));
                 }
@@ -546,5 +636,100 @@ impl KeyValueReader {
             .read_exact(&mut bytes)
             .failed("Failed to read bytes");
         bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DirExport, EXPORT_UNFINISHED, S3_EXPORT_MANIFEST, dir_export_files};
+    use std::path::PathBuf;
+
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("inbuxa-export-test-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Dir(path)
+        }
+
+        fn file(&self, name: &str, len: usize) -> PathBuf {
+            let path = self.0.join(name);
+            std::fs::write(&path, vec![0u8; len]).unwrap();
+            path
+        }
+
+        fn manifest(&self, files: &[(&str, u64)]) {
+            let files = files
+                .iter()
+                .map(|(name, bytes)| serde_json::json!({"name": name, "subspace": 1, "bytes": bytes}))
+                .collect::<Vec<_>>();
+            std::fs::write(
+                self.0.join(S3_EXPORT_MANIFEST),
+                serde_json::to_vec(&serde_json::json!({"format": 1, "files": files})).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    // inbuxa: #640 R-F171
+    #[test]
+    fn finished_export_is_the_files_its_manifest_lists() {
+        let dir = Dir::new("finished");
+        let a = dir.file("subspace_a", 10);
+        let b = dir.file("subspace_b", 20);
+        dir.file("notes.txt", 5);
+        dir.manifest(&[("subspace_a", 10), ("subspace_b", 20)]);
+        assert_eq!(
+            dir_export_files(&dir.0),
+            Ok(DirExport::Finished(vec![a, b]))
+        );
+    }
+
+    #[test]
+    fn export_cut_short_is_refused() {
+        // Stopped before the manifest was written
+        let dir = Dir::new("unfinished");
+        dir.file("subspace_a", 10);
+        dir.file(EXPORT_UNFINISHED, 1);
+        let err = dir_export_files(&dir.0).unwrap_err();
+        assert!(err.contains("did not finish"), "{err}");
+
+        // A listed file is missing
+        let dir = Dir::new("missing");
+        dir.file("subspace_a", 10);
+        dir.manifest(&[("subspace_a", 10), ("subspace_blobs", 20)]);
+        let err = dir_export_files(&dir.0).unwrap_err();
+        assert!(err.contains("subspace_blobs"), "{err}");
+
+        // A listed file is shorter than it was written
+        let dir = Dir::new("truncated");
+        dir.file("subspace_a", 7);
+        dir.manifest(&[("subspace_a", 10)]);
+        let err = dir_export_files(&dir.0).unwrap_err();
+        assert!(err.contains("cut short"), "{err}");
+
+        // A name that leaves the directory
+        let dir = Dir::new("escape");
+        dir.manifest(&[("../subspace_a", 10)]);
+        assert!(dir_export_files(&dir.0).is_err());
+    }
+
+    #[test]
+    fn export_by_an_earlier_release_is_imported_unchecked() {
+        let dir = Dir::new("earlier");
+        let a = dir.file("subspace_a", 10);
+        match dir_export_files(&dir.0) {
+            Ok(DirExport::Unchecked(paths)) => assert_eq!(paths, vec![a]),
+            other => panic!("{other:?}"),
+        }
     }
 }
