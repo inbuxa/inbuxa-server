@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use azure_core::error::ErrorKind;
@@ -30,12 +32,7 @@ impl AzureStore {
             (Some(access_key), None) => {
                 StorageCredentials::access_key(config.storage_account.clone(), access_key)
             }
-            (None, Some(sas_token)) => match StorageCredentials::sas_token(sas_token) {
-                Ok(cred) => cred,
-                Err(err) => {
-                    return Err(format!("Failed to create credentials: {err:?}"));
-                }
-            },
+            (None, Some(sas_token)) => sas_token_credentials(sas_token)?,
             _ => {
                 return Err(concat!(
                     "Failed to create credentials: exactly one of ",
@@ -161,6 +158,16 @@ impl AzureStore {
             Base32Writer::from_bytes(key).finalize()
         }
     }
+}
+
+/// inbuxa: the library's parse error repeats the SAS token whole, and it is
+/// logged; the error says only that the token can't be read. (The URL
+/// parser it uses accepts nearly any query string, so this is hard to reach,
+/// and a test can't make it fail.)
+fn sas_token_credentials(sas_token: String) -> Result<StorageCredentials, String> {
+    StorageCredentials::sas_token(sas_token).map_err(|_| {
+        "Failed to create credentials: the SAS token is not a valid query string".to_string()
+    })
 }
 
 #[inline(always)]
