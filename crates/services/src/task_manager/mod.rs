@@ -53,13 +53,13 @@ pub(crate) struct Locked {
     revision: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct TaskDetails {
     task: Task,
     info: TaskJob,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct TaskJob {
     id: u64,
     due: u64,

@@ -160,11 +160,10 @@ pub fn spawn_task_manager(inner: Arc<Inner>) {
                     }
 
                     // Dispatch. inbuxa: on a task of its own, so a panic
-                    // releases the batch's locks and leaves this worker
-                    // running; a dead worker would keep claiming tasks it
-                    // can never run
+                    // leaves this worker running; a dead worker would keep
+                    // claiming tasks it can never run
                     let mut refresh_queue = false;
-                    let ids = batch.iter().map(|task| task.info.id).collect::<Vec<_>>();
+                    let attempted = batch.clone();
                     let run = {
                         let server = server.clone();
                         tokio::spawn(async move {
@@ -181,7 +180,8 @@ pub fn spawn_task_manager(inner: Arc<Inner>) {
                             update_tasks(&server, &mut batch, results).await;
                         }
                         Err(err) => {
-                            worker_failed(&server, &ids, err).await;
+                            log_worker_panic(&err);
+                            index_one_by_one(&server, attempted).await;
                             refresh_queue = true;
                         }
                     }
@@ -644,13 +644,31 @@ fn log_worker_panic(err: &tokio::task::JoinError) {
     );
 }
 
-/// inbuxa: an index batch panicked: its locks are released so it runs again,
-/// here or on another node, and the worker carries on. Other tasks are
-/// recorded as a failed attempt instead (#310).
-async fn worker_failed(server: &Server, ids: &[u64], err: tokio::task::JoinError) {
-    log_worker_panic(&err);
-    for id in ids {
-        server.remove_index_lock(*id).await;
+/// inbuxa: an index batch panicked. Releasing the whole batch to run again
+/// counted no attempt, so one document that always panics took the rest of
+/// its batch down with it every lock period, forever (#640 R-F168). Each
+/// task now runs on its own: the healthy ones are indexed and recorded as
+/// usual, and one that panics again is recorded as a failed attempt and
+/// backs off like any other failure (#310).
+async fn index_one_by_one(server: &Server, batch: Vec<TaskDetails>) {
+    for task in batch {
+        let run = {
+            let server = server.clone();
+            let task = task.clone();
+            tokio::spawn(async move { server.index(std::slice::from_ref(&task)).await })
+        };
+        let result = match run.await {
+            Ok(results) => results.into_iter().next().map(|r| r.result),
+            Err(err) => {
+                log_worker_panic(&err);
+                Some(TaskResult::Failure {
+                    typ: TaskFailureType::Temporary,
+                    message: format!("Task failed unexpectedly: {err}"),
+                    max_attempts: None,
+                })
+            }
+        };
+        update_tasks(server, &mut [task], result).await;
     }
 }
 
