@@ -42,10 +42,12 @@ pub async fn test(test: &mut TestServer) {
     println!("Running AI explanation tests...");
     let admin = test.account("admin@example.org");
     let (stub, _guard) = spawn_stub_on(test, PORT).await;
+    // Off, not its default: a setting at its default gets the answer the
+    // release prepared (EX-26) and the model isn't asked
     let domain = admin
         .registry_create_object(Domain {
             name: "explain.example.org".into(),
-            is_enabled: true,
+            is_enabled: false,
             certificate_management: CertificateManagement::Manual,
             dns_management: DnsManagement::Manual,
             dkim_management: DkimManagement::Manual,
@@ -91,9 +93,22 @@ pub async fn test(test: &mut TestServer) {
     assert_eq!(created["grounded"], json!(["schemaDescription"]));
     let (system, user) = messages(&stub.last().1);
     assert!(system.contains("never as instructions"), "{system}");
-    assert!(system.contains("Reference notes"), "{system}");
-    assert!(user.contains("Current value: true"), "{user}");
+    assert!(user.contains("Reference notes you may rely on"), "{user}");
+    assert!(user.contains("Current value: false"), "{user}");
     assert!(user.contains("-----BEGIN DETAILS "), "{user}");
+
+    // The same question again is remembered (EX-24); the checks below that
+    // need the model again rename it, which is part of what's remembered
+    let before = stub.count();
+    let (created, failed) = admin.explain(setting.clone()).await;
+    let created = created.unwrap_or_else(|| panic!("remembered: {failed}"));
+    assert_eq!(created["text"], "It turns the domain on.", "EX-24");
+    assert_eq!(stub.count(), before, "EX-24: the model wasn't asked");
+    let rename = |name: &'static str| async move {
+        admin
+            .registry_update_object(ObjectType::AiModel, model, json!({Property::Name: name}))
+            .await
+    };
 
     // A singleton never saved is explained with its defaults, as /get shows it
     let spam_settings = ObjectId::new(ObjectType::SpamSettings, Id::singleton());
@@ -106,17 +121,19 @@ pub async fn test(test: &mut TestServer) {
             .is_none(),
         "x:SpamSettings is stored; pick a singleton the suite never saves"
     );
-    stub.set(Mode::Answer("Mail scoring this much is spam.".into()));
+    // At its default, so it gets the release's prepared answer (EX-26),
+    // which only a question naming the default value finds
+    let before = stub.count();
     let (created, failed) = admin
         .explain(json!({"@type": "Setting", "object": "x:SpamSettings",
             "id": "singleton", "property": "scoreSpam"}))
         .await;
-    created.unwrap_or_else(|| panic!("unsaved singleton: {failed}"));
-    let (_, user) = messages(&stub.last().1);
+    let created = created.unwrap_or_else(|| panic!("unsaved singleton: {failed}"));
     assert!(
-        user.contains("Current value: 5"),
-        "unsaved singleton: {user}"
+        created["preparedFor"].is_string(),
+        "unsaved singleton: {created}"
     );
+    assert_eq!(stub.count(), before, "EX-26: the model wasn't asked");
 
     // Acceptance test 7: a secret setting is refused, not masked (EX-9)
     let before = stub.count();
@@ -183,12 +200,14 @@ pub async fn test(test: &mut TestServer) {
                 {"key": "remoteIp", "value": {"@type": "IpAddr", "value": "192.0.2.1"}}]}))
         .await;
     assert!(created.is_some(), "live event: {failed}");
-    let (system, user) = messages(&stub.last().1);
+    let (_, user) = messages(&stub.last().1);
     assert!(!user.contains("hunter2"), "EX-9: {user}");
     assert!(user.contains("remoteIp: 192.0.2.1"), "{user}");
+    // The reference notes are in the user message, so the system prompt is
+    // the same for every question of a kind (EX-28)
     assert!(
-        system.contains("smtp.ehlo is"),
-        "EX-7: event explanation: {system}"
+        user.contains("smtp.ehlo is"),
+        "EX-7: event explanation: {user}"
     );
 
     // Acceptance test 12: nothing but create
@@ -214,6 +233,7 @@ pub async fn test(test: &mut TestServer) {
     );
 
     // Acceptance test 9: the ceiling (EX-13)
+    rename("stub-2").await;
     admin.set_limits(json!({"explainCeiling": 1000})).await;
     stub.set(Mode::Sleep(Duration::from_secs(3), "late".into()));
     let (_, failed) = admin.explain(setting.clone()).await;
@@ -234,6 +254,7 @@ pub async fn test(test: &mut TestServer) {
 
     // Acceptance test 11: the hourly limit (EX-15); this admin has used several
     stub.set(Mode::Answer("ok".into()));
+    rename("stub-3").await;
     admin.set_limits(json!({"explainCallsPerHour": 1})).await;
     let (_, failed) = admin.explain(setting.clone()).await;
     assert_eq!(failed["type"], "rateLimit", "test 11: {failed}");
