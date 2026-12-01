@@ -1211,8 +1211,14 @@ impl EmailSet for Server {
             }
         } else if !will_destroy.is_empty() {
             let email_ids = cache.email_document_ids();
-            let can_destroy_message_ids = if access_token.is_shared(account_id) {
-                cache.shared_messages(access_token, Acl::RemoveItems).into()
+            // inbuxa: destroying a message takes it out of every mailbox it
+            // is in, so a sharee needs RemoveItems on each of them, not just
+            // on one: otherwise the right on a shared folder would reach the
+            // owner's copies in folders never shared
+            let removable_mailboxes = if access_token.is_shared(account_id) {
+                cache
+                    .shared_mailboxes(access_token, Acl::RemoveItems)
+                    .into()
             } else {
                 None
             };
@@ -1221,7 +1227,17 @@ impl EmailSet for Server {
                 let document_id = destroy_id.document_id();
 
                 if email_ids.contains(document_id) {
-                    if !matches!(&can_destroy_message_ids, Some(ids) if !ids.contains(document_id))
+                    if removable_mailboxes
+                        .as_ref()
+                        .is_none_or(|removable: &RoaringBitmap| {
+                            cache.email_by_id(&document_id).is_some_and(|message| {
+                                !message.mailboxes.is_empty()
+                                    && message
+                                        .mailboxes
+                                        .iter()
+                                        .all(|m| removable.contains(m.mailbox_id))
+                            })
+                        })
                     {
                         destroy_ids.insert(document_id);
                         response.destroyed.push(destroy_id);
