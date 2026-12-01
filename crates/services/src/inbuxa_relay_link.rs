@@ -127,6 +127,14 @@ const LEASE_SECONDS: u64 = 300;
 const FORGET_EVERY: u64 = 3_600;
 /// No link this long to a joined relay raises `relay.link-down`.
 const LINK_DOWN_ALERT: u64 = 3_600;
+/// The largest JSON answer read from the relay: its session, a JMAP answer,
+/// an upload's id. The relay takes requests up to 10 MiB, and its answers
+/// are smaller than that.
+const MAX_JSON_ANSWER: usize = 16 * 1024 * 1024;
+/// How much of an error answer is quoted in a log line.
+const MAX_ERROR_QUOTE: usize = 1024;
+/// A sealed chunk's frame: its length, then the AEAD tag (relay-proto seal).
+const SEAL_FRAME_OVERHEAD: u64 = 4 + 16;
 
 pub fn spawn_relay_links(inner: Arc<Inner>) {
     tokio::spawn(async move {
@@ -650,13 +658,15 @@ impl Dialer {
         *self.key.seen.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One HTTP/1.1 request on its own connection.
+    /// One HTTP/1.1 request on its own connection. An answer whose body is
+    /// over `limit` bytes is refused.
     async fn http(
         &self,
         method: &str,
         path: &str,
         content_type: &str,
         body: Vec<u8>,
+        limit: usize,
     ) -> Result<(u16, Vec<u8>), LinkError> {
         let tls = self.connect().await?;
         let failed =
@@ -675,13 +685,7 @@ impl Dialer {
         let exchange = async {
             let response = sender.send_request(request).await.map_err(|e| failed(&e))?;
             let status = response.status().as_u16();
-            let body = response
-                .into_body()
-                .collect()
-                .await
-                .map_err(|e| failed(&e))?
-                .to_bytes()
-                .to_vec();
+            let body = read_limited(response.into_body(), limit).await?;
             Ok((status, body))
         };
         tokio::time::timeout(CALL_TIMEOUT, exchange)
@@ -693,7 +697,13 @@ impl Dialer {
     /// server doesn't speak (RL-28).
     async fn check_session(&self) -> Result<Capability, LinkError> {
         let (status, body) = self
-            .http("GET", "/jmap/session", "application/json", Vec::new())
+            .http(
+                "GET",
+                "/jmap/session",
+                "application/json",
+                Vec::new(),
+                MAX_JSON_ANSWER,
+            )
             .await?;
         if status != 200 {
             return Err(LinkError::down(format!(
@@ -723,12 +733,18 @@ impl Dialer {
         };
         let body = serde_json::to_vec(&request).unwrap_or_default();
         let (status, body) = self
-            .http("POST", "/jmap/api", "application/json", body)
+            .http(
+                "POST",
+                "/jmap/api",
+                "application/json",
+                body,
+                MAX_JSON_ANSWER,
+            )
             .await?;
         if status != 200 {
             return Err(LinkError::down(format!(
                 "The relay answered {status}: {}",
-                String::from_utf8_lossy(&body)
+                quote_error(&body)
             )));
         }
         serde_json::from_slice::<inbuxa_relay_proto::jmap::Response>(&body)
@@ -744,6 +760,7 @@ impl Dialer {
                 "/jmap/upload/relay",
                 "application/octet-stream",
                 body,
+                MAX_JSON_ANSWER,
             )
             .await?;
         if status != 200 && status != 201 {
@@ -756,6 +773,41 @@ impl Dialer {
             .and_then(|v| v["blobId"].as_str().map(str::to_string))
             .ok_or_else(|| LinkError::down("The relay's upload answer is unreadable."))
     }
+}
+
+/// Reads an answer's body, refusing one over `limit` bytes rather than
+/// holding whatever the other end sends.
+async fn read_limited<B>(body: B, limit: usize) -> Result<Vec<u8>, LinkError>
+where
+    B: hyper::body::Body,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    match http_body_util::Limited::new(body, limit).collect().await {
+        Ok(collected) => Ok(collected.to_bytes().to_vec()),
+        Err(err) if err.is::<http_body_util::LengthLimitError>() => Err(LinkError::down(format!(
+            "The relay's answer is over {limit} bytes."
+        ))),
+        Err(err) => Err(LinkError::down(format!("The relay failed: {err}"))),
+    }
+}
+
+/// The start of an error answer, for a log line.
+fn quote_error(body: &[u8]) -> String {
+    let body = &body[..body.len().min(MAX_ERROR_QUOTE)];
+    let mut quote = String::from_utf8_lossy(body).into_owned();
+    quote.truncate(quote.floor_char_boundary(MAX_ERROR_QUOTE));
+    quote
+}
+
+/// The most a held message of up to `max_message_size` bytes takes once
+/// sealed: the header, and a frame per chunk (at least one).
+fn sealed_size_limit(max_message_size: u64) -> usize {
+    let chunks = max_message_size / seal::CHUNK_SIZE as u64 + 1;
+    (seal::HEADER_LEN as u64)
+        .saturating_add(max_message_size)
+        .saturating_add(chunks.saturating_mul(SEAL_FRAME_OVERHEAD))
+        .try_into()
+        .unwrap_or(usize::MAX)
 }
 
 // ---- Joining --------------------------------------------------------------
@@ -1024,6 +1076,7 @@ async fn session(
         dialer: dialer.clone(),
         relay_id: relay.id,
         relay_name: relay.name.clone(),
+        max_message_size: relay.settings.max_message_size,
         secret: keys.sealing_secret.open()?,
         taking: HashSet::new(),
         answers: answers_tx,
@@ -1104,6 +1157,7 @@ async fn session(
         sync(server, &relay, &keys, &dialer, &mut ws, &mut sent).await?;
         refresh_status(&mut ws, data, &relay, &sent, status).await?;
         taker.relay_name = relay.name.clone();
+        taker.max_message_size = relay.settings.max_message_size;
         taker.take(&mut ws).await?;
         take_events(&mut ws, server, &relay, status.current.node_id).await?;
         follower
@@ -1497,6 +1551,8 @@ struct Taker {
     dialer: Arc<Dialer>,
     relay_id: u32,
     relay_name: String,
+    /// The relay's largest message, as set now: what a download may hold.
+    max_message_size: u64,
     secret: [u8; 32],
     /// Claimed and still being judged.
     taking: HashSet<String>,
@@ -1561,6 +1617,7 @@ impl Taker {
                 dialer: self.dialer.clone(),
                 relay_id: self.relay_id,
                 relay_name: self.relay_name.clone(),
+                max_message_size: self.max_message_size,
                 secret: self.secret,
             };
             let answers = self.answers.clone();
@@ -1604,6 +1661,7 @@ struct Job {
     dialer: Arc<Dialer>,
     relay_id: u32,
     relay_name: String,
+    max_message_size: u64,
     secret: [u8; 32],
 }
 
@@ -1659,6 +1717,7 @@ impl Job {
                 &format!("/jmap/download/relay/{}/msg", inbound.blob_id),
                 "application/octet-stream",
                 Vec::new(),
+                sealed_size_limit(self.max_message_size),
             )
             .await
             .map_err(|err| err.message)?;
@@ -2001,6 +2060,46 @@ async fn local_recipients(server: &Server) -> trc::Result<(Vec<LocalDomain>, Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn answers_over_the_limit_are_refused() {
+        let body = Full::new(Bytes::from(vec![b'x'; 100]));
+        assert_eq!(
+            read_limited(body, 100).await.ok().map(|b| b.len()),
+            Some(100)
+        );
+        let body = Full::new(Bytes::from(vec![b'x'; 101]));
+        let Err(err) = read_limited(body, 100).await else {
+            panic!("an answer over the limit was read");
+        };
+        assert!(err.message.contains("over 100 bytes"), "{}", err.message);
+    }
+
+    #[test]
+    fn error_quotes_are_cut_short() {
+        assert_eq!(quote_error(b"bad request"), "bad request");
+        let long = "\u{e9}".repeat(MAX_ERROR_QUOTE);
+        let quote = quote_error(long.as_bytes());
+        assert!(quote.len() <= MAX_ERROR_QUOTE, "{}", quote.len());
+        assert!(quote.starts_with("\u{e9}\u{e9}"));
+    }
+
+    // A held message at the relay's size limit, sealed, fits the download
+    // limit made from that size.
+    #[test]
+    fn sealed_messages_fit_the_download_limit() {
+        let (_, public) = seal::generate_keypair();
+        let chunk = seal::CHUNK_SIZE;
+        for size in [0, 1, chunk - 1, chunk, chunk + 1, 3 * chunk, 3 * chunk + 7] {
+            let sealed = seal::seal(&public, b"id", &vec![b'm'; size]).unwrap();
+            assert!(
+                sealed.len() <= sealed_size_limit(size as u64),
+                "{size}: {} > {}",
+                sealed.len(),
+                sealed_size_limit(size as u64)
+            );
+        }
+    }
 
     fn reply(code: u16, enhanced: &str, text: &str) -> Reply {
         Reply {
