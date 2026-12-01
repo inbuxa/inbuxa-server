@@ -104,6 +104,12 @@ pub async fn ingest_relayed(
     };
 
     let mut lines = Lines::default();
+    if held {
+        // The pipeline takes the message (or never gets it, when RCPT TO
+        // refuses), so a DSN's quoted headers are kept from here
+        lines.headers = input.message[..header_end(&input.message)].to_vec();
+        lines.size = input.message.len();
+    }
     let outcome = Box::pin(session.play(
         input.helo,
         input.mail_from,
@@ -136,11 +142,14 @@ pub async fn ingest_relayed(
     outcome
 }
 
-/// The MAIL FROM and RCPT TO commands as parsed, for a DSN.
+/// The MAIL FROM and RCPT TO commands as parsed, and the message's headers
+/// and size, for a DSN.
 #[derive(Default)]
 struct Lines {
     mail_from: Option<MailFrom<String>>,
     rcpt_to: Vec<RcptTo<String>>,
+    headers: Vec<u8>,
+    size: usize,
 }
 
 impl Session<NullIo> {
@@ -308,11 +317,11 @@ impl Session<NullIo> {
             wrapper.message.recipients.push(recipient);
         }
 
-        // The DSN quotes the message's headers from the blob store
-        let message = &self.data.message;
-        let headers = &message[..header_end(message)];
+        // The DSN quotes the message's headers from the blob store. Not
+        // from self.data.message: the queue took it, or it never came.
+        let headers = lines.headers.as_slice();
         wrapper.message.blob_hash = BlobHash::generate(headers);
-        wrapper.message.size = message.len() as u64;
+        wrapper.message.size = lines.size as u64;
         let mut batch = BatchBuilder::new();
         batch.set(
             BlobOp::Link {
