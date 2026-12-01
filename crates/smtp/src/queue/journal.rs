@@ -71,7 +71,7 @@ pub async fn capture(
             .await?
     {
         sender_local = true;
-        if let Some(member) = server.member_of(id).await {
+        if let Some(member) = server.member_of(id).await? {
             members.push(member);
         }
     }
@@ -84,7 +84,7 @@ pub async fn capture(
             Some(id) => {
                 any_local = true;
                 if !members.iter().any(|m| m.account == id)
-                    && let Some(member) = server.member_of(id).await
+                    && let Some(member) = server.member_of(id).await?
                 {
                     members.push(member);
                 }
