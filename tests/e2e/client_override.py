@@ -11,6 +11,7 @@ attacker's redirect URI would hand an administrator's code to the attacker.
 This boots the debug binary and checks that:
 - in bootstrap mode, the recovery administrator still signs in through an
   unregistered client, as the setup wizard needs;
+- setup runs once: until the restart, it can't be run a second time;
 - after setup, an administrator gets no code for an unregistered client, nor
   for a registered one with a redirect URI it didn't register, while the
   registered client and URI still work end to end;
@@ -200,6 +201,15 @@ def main():
     if not updated:
         sys.exit(json.dumps(res))
     admin, admin_pw = updated["username"], secret_file("override-admin", updated["secret"])
+
+    # Setup runs once: until the restart, the bootstrap credential can't run
+    # it again, for another administrator or another data store.
+    res = jmap("admin", recovery, [["x:Bootstrap/set", {"update": {singleton: {
+        "serverHostname": "mail.override.test", "defaultDomain": "again.override.test",
+        "requestTlsCertificate": False}}}, "0"]])
+    again = res[0][1].get("updated") or {}
+    check(singleton not in again, f"bootstrap can't be run a second time ({res[0][0]}: "
+          f"{'updated' if singleton in again else res[0][1].get('notUpdated', {}).get(singleton, res[0][1])})")
 
     # After setup: no bypass for an administrator.
     restart()

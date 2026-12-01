@@ -37,7 +37,10 @@ use registry::{
     },
     types::{ObjectImpl, list::List, map::Map},
 };
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicU8, Ordering},
+    time::Duration,
+};
 use store::{
     RegistryStore, SUBSPACE_PROPERTY, Store,
     registry::write::{RegistryWrite, RegistryWriteResult},
@@ -88,6 +91,27 @@ pub(crate) async fn bootstrap_set(
 
     set.fail_all_create("Bootstrap objects can only be updated");
     set.fail_all_destroy("Bootstrap objects cannot be deleted");
+
+    // inbuxa: setup runs once. Until the restart that leaves bootstrap mode,
+    // the bootstrap credential would otherwise run it again, for another
+    // administrator or another data store, and two requests at once would
+    // both run it.
+    if set.update.is_empty() {
+        return Ok(set);
+    }
+    if let Err(state) = SETUP.compare_exchange(
+        SETUP_IDLE,
+        SETUP_RUNNING,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    ) {
+        set.fail_all_update(if state == SETUP_DONE {
+            "Setup is complete. Restart the server to start using it."
+        } else {
+            "Setup is already running."
+        });
+        return Ok(set);
+    }
 
     let mut bootstrap = build_default_bootstrap(set.server);
 
@@ -544,8 +568,24 @@ pub(crate) async fn bootstrap_set(
         break;
     }
 
+    SETUP.store(
+        if set.response.updated.is_empty() {
+            SETUP_IDLE
+        } else {
+            SETUP_DONE
+        },
+        Ordering::Release,
+    );
+
     Ok(set)
 }
+
+// inbuxa: where this process's setup is: not run (or failed, so it may be
+// tried again), running, or done.
+static SETUP: AtomicU8 = AtomicU8::new(SETUP_IDLE);
+const SETUP_IDLE: u8 = 0;
+const SETUP_RUNNING: u8 = 1;
+const SETUP_DONE: u8 = 2;
 
 async fn write_object(registry: &RegistryStore, object: &Object) -> Result<Id, SetError<Property>> {
     match registry.write(RegistryWrite::insert(object)).await {
