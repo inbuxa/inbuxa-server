@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::Session;
@@ -20,7 +22,8 @@ pub struct Mailbox {
     pub account_id: u32,
     pub uid_validity: u32,
     pub total: u32,
-    pub size: u32,
+    // inbuxa: u64, the inbox as a whole can be larger than 4 GiB.
+    pub size: u64,
 }
 
 pub struct Message {
@@ -77,7 +80,7 @@ impl<T: SessionStream> Session<T> {
                 deleted: false,
             });
             mailbox.total += 1;
-            mailbox.size += size;
+            mailbox.size += u64::from(size);
         }
 
         Ok(mailbox)

@@ -267,14 +267,14 @@ impl<T: SessionStream> SessionData<T> {
 
             for item in items_update {
                 let result = match item {
-                    Status::DeletedStorage => cache
-                        .in_mailbox_with_keyword(mailbox.mailbox_id, &Keyword::Deleted)
-                        .map(|x| x.size)
-                        .sum::<u32>() as u64,
-                    Status::Size => cache
-                        .in_mailbox(mailbox.mailbox_id)
-                        .map(|x| x.size)
-                        .sum::<u32>() as u64,
+                    Status::DeletedStorage => total_size(
+                        cache
+                            .in_mailbox_with_keyword(mailbox.mailbox_id, &Keyword::Deleted)
+                            .map(|x| x.size),
+                    ),
+                    Status::Size => {
+                        total_size(cache.in_mailbox(mailbox.mailbox_id).map(|x| x.size))
+                    }
                     _ => {
                         unreachable!()
                     }
@@ -321,5 +321,23 @@ impl<T: SessionStream> SessionData<T> {
             mailbox_name,
             items: items_response,
         })
+    }
+}
+
+// inbuxa: message sizes are u32, but a mailbox can hold more than 4 GiB, so
+// the total is added up in u64. Summing in u32 wrapped in release builds.
+fn total_size(sizes: impl Iterator<Item = u32>) -> u64 {
+    sizes.map(u64::from).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::total_size;
+
+    #[test]
+    fn total_size_goes_past_4_gib() {
+        let sizes = [u32::MAX, u32::MAX, 10];
+        assert_eq!(total_size(sizes.into_iter()), 2 * u32::MAX as u64 + 10);
+        assert_eq!(total_size(std::iter::empty()), 0);
     }
 }
