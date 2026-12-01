@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use super::{HttpStore, HttpStoreConfig};
@@ -97,9 +99,10 @@ impl HttpStore {
             .send()
             .await
             .map_err(|err| {
+                // inbuxa: the URL under Url only, where a key in it is masked
                 trc::StoreEvent::HttpStoreError
                     .into_err()
-                    .reason(err)
+                    .reason(err.without_url())
                     .ctx(trc::Key::Url, self.config.url.to_compact_string())
                     .details("Failed to build request")
             })?;
@@ -121,7 +124,7 @@ impl HttpStore {
             .map_err(|err| {
                 trc::StoreEvent::HttpStoreError
                     .into_err()
-                    .reason(err)
+                    .reason(err.without_url())
                     .ctx(trc::Key::Url, self.config.url.to_compact_string())
                     .ctx(trc::Key::Elapsed, time.elapsed())
                     .details("Failed to fetch resource")
@@ -289,6 +292,36 @@ mod tests {
             config,
             client: Client::new(),
         })
+    }
+
+    // inbuxa: a list URL's key stays out of the error's reason; the URL is
+    // under Url, which every output masks
+    #[tokio::test]
+    async fn a_failed_fetch_keeps_the_url_out_of_the_reason() {
+        let config = HttpStoreConfig {
+            id: "test".into(),
+            url: "http://127.0.0.1:1/list.txt?key=list-secret".into(),
+            retry: 0,
+            refresh: 0,
+            timeout: Duration::from_secs(1),
+            gzipped: false,
+            max_size: 1024 * 1024,
+            max_entries: 100,
+            max_entry_size: 512,
+            format: HttpStoreFormat::List,
+        };
+        let store = HttpStore {
+            entries: ArcSwap::from_pointee(AHashMap::new()),
+            expires: AtomicU64::new(0),
+            in_flight: AtomicBool::new(false),
+            config,
+            client: Client::new(),
+        };
+        let err = store.try_refresh().await.unwrap_err();
+        let reason = format!("{:?}", err.value(trc::Key::Reason));
+        assert!(reason.contains("error sending request"), "{reason}");
+        assert!(!reason.contains("list-secret"), "{reason}");
+        assert!(err.value(trc::Key::Url).is_some(), "{err:?}");
     }
 
     #[test]

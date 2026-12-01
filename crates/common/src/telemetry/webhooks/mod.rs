@@ -247,7 +247,7 @@ pub async fn send_test(hook: &registry::schema::structs::WebHook) -> Result<u16,
         .body(body)
         .send()
         .await
-        .map_err(|err| format!("Webhook request to {} failed: {err}", hook.url))?;
+        .map_err(post_failed)?;
     Ok(response.status().as_u16())
 }
 

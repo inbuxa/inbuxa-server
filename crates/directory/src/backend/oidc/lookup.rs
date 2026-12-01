@@ -221,7 +221,9 @@ impl OpenIdDirectory {
             ))
             .send()
             .await
-            .map_err(|e| OidcError::Network(format!("Introspection request failed: {e}")))?;
+            .map_err(|e| {
+                OidcError::Network(format!("Introspection request failed: {}", e.without_url()))
+            })?;
 
         // A refusal here is of this server's client credentials, not the token
         let status = resp.status();
@@ -361,7 +363,9 @@ impl OpenIdDirectory {
             .bearer_auth(token)
             .send()
             .await
-            .map_err(|e| OidcError::Network(format!("UserInfo request failed: {e}")))?;
+            .map_err(|e| {
+                OidcError::Network(format!("UserInfo request failed: {}", e.without_url()))
+            })?;
 
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
@@ -470,9 +474,9 @@ pub(super) async fn fetch_jwks_keys(
         http.get(jwks_uri)
             .send()
             .await
-            .map_err(|e| OidcError::Network(format!("JWKS fetch failed: {e}")))?
+            .map_err(|e| OidcError::Network(format!("JWKS fetch failed: {}", e.without_url())))?
             .error_for_status()
-            .map_err(|e| OidcError::Provider(format!("JWKS HTTP error: {e}")))?,
+            .map_err(|e| OidcError::Provider(format!("JWKS HTTP error: {}", e.without_url())))?,
         "JWKS",
     )
     .await?;
@@ -600,7 +604,7 @@ pub(super) async fn read_body(
     while let Some(chunk) = resp
         .chunk()
         .await
-        .map_err(|e| OidcError::Provider(format!("{what} HTTP error: {e}")))?
+        .map_err(|e| OidcError::Provider(format!("{what} HTTP error: {}", e.without_url())))?
     {
         if body.len() + chunk.len() > MAX_RESPONSE_SIZE {
             return Err(too_large());
@@ -1262,5 +1266,41 @@ MC4CAQAwBQYDK2VwBCIEIGJCOx1xrTLtywhRlvhdTe5Sm7UNQlVFXzqomt76r12T
         assert!(!is_claim_missing(&claims, Some(&"name".to_string())));
         assert!(!is_claim_missing(&claims, Some(&"roles".to_string())));
         assert!(!is_claim_missing(&claims, None));
+    }
+
+    // inbuxa: a provider URL's key stays out of the error, which is logged
+    // as the reason a sign-in or a key refresh failed
+    #[tokio::test]
+    async fn fetch_errors_name_no_url() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // Nobody listening
+        let err = fetch_jwks_keys(&Client::new(), "http://127.0.0.1:1/jwks?key=oidc-secret")
+            .await
+            .err()
+            .expect("nothing listens there");
+        assert!(err.to_string().contains("JWKS fetch failed"), "{err}");
+        assert!(!err.to_string().contains("oidc-secret"), "{err}");
+
+        // An answer that isn't a success
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf).await;
+            let _ = stream
+                .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n")
+                .await;
+        });
+        let err = fetch_jwks_keys(
+            &Client::new(),
+            &format!("http://{address}/jwks?key=oidc-secret"),
+        )
+        .await
+        .err()
+        .expect("a 404 is an error");
+        assert!(err.to_string().contains("JWKS HTTP error"), "{err}");
+        assert!(!err.to_string().contains("oidc-secret"), "{err}");
     }
 }
