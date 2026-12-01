@@ -61,10 +61,24 @@ pub fn kept_member(account_id: u32, kept: &KeptAccount) -> Member {
         })
 }
 
+/// An account lookup's result, with "no such account" as None. Every other
+/// error, such as a store that can't be read, is passed on: a hold check that
+/// can't tell must stop what it guards, never read as "no holds".
+fn existing<T>(result: trc::Result<T>) -> trc::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(err) if err.matches(trc::EventType::Auth(trc::AuthEvent::Error)) => Ok(None),
+        Err(err) => Err(err.caused_by(trc::location!())),
+    }
+}
+
 impl Server {
     /// What decides whether a hold reaches a live account; None if it's gone.
-    pub async fn member_of(&self, account_id: u32) -> Option<Member> {
-        let account = self.account(account_id).await.ok()?;
+    /// An error if the account can't be read.
+    pub async fn member_of(&self, account_id: u32) -> trc::Result<Option<Member>> {
+        let Some(account) = existing(self.account(account_id).await)? else {
+            return Ok(None);
+        };
         let mut domains = account
             .addresses
             .iter()
@@ -72,12 +86,12 @@ impl Server {
             .collect::<Vec<_>>();
         domains.sort_unstable();
         domains.dedup();
-        Some(Member {
+        Ok(Some(Member {
             account: account_id,
             domains,
             groups: account.id_member_of.iter().copied().collect(),
             tenant: account.id_tenant,
-        })
+        }))
     }
 
     /// LH-9, the console's "what's held": per active hold, the accounts it
@@ -100,7 +114,7 @@ impl Server {
             .await
             .caused_by(trc::location!())?
         {
-            if let Some(member) = self.member_of(id.document_id()).await {
+            if let Some(member) = self.member_of(id.document_id()).await? {
                 members.insert(id.document_id(), member);
             }
         }
@@ -143,25 +157,14 @@ impl Server {
 
     /// The active holds covering `account_id`, through its own name, its
     /// addresses' domains, its groups or its tenant. Empty for an account
-    /// that no longer exists: a deleted one is kept by LH-8's own check.
+    /// that no longer exists: a deleted one is kept by LH-8's own check. An
+    /// error, never empty, if the account can't be read: the paths that
+    /// destroy data then stop instead of treating it as unheld.
     pub async fn holds_on(&self, account_id: u32) -> trc::Result<Vec<Hold>> {
-        let Ok(account) = self.account(account_id).await else {
-            return Ok(Vec::new());
-        };
-        let mut domains = account
-            .addresses
-            .iter()
-            .map(|address| address.domain_id)
-            .collect::<Vec<_>>();
-        domains.sort_unstable();
-        domains.dedup();
-        let member = Member {
-            account: account_id,
-            domains,
-            groups: account.id_member_of.iter().copied().collect(),
-            tenant: account.id_tenant,
-        };
-        hold::covering(self.store(), &member).await
+        match self.member_of(account_id).await? {
+            Some(member) => hold::covering(self.store(), &member).await,
+            None => Ok(Vec::new()),
+        }
     }
 
     /// How `account_id`'s deleted items are kept: its holds' ranges and the
@@ -201,7 +204,7 @@ impl Server {
             };
             let account_id = item.account_id().document_id();
             if !keeping.contains_key(&account_id) {
-                let known = self.account(account_id).await.is_ok();
+                let known = existing(self.account(account_id).await)?.is_some();
                 let value = if known {
                     Some(self.keeping(account_id).await?)
                 } else if let Some(kept) = kept_accounts.get(&account_id) {
@@ -317,5 +320,24 @@ impl Server {
     /// Whether any active hold covers `account_id` at all.
     pub async fn is_held(&self, account_id: u32) -> trc::Result<bool> {
         Ok(!self.holds_on(account_id).await?.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::existing;
+
+    #[test]
+    fn only_a_missing_account_reads_as_gone() {
+        assert_eq!(existing(Ok(7)).unwrap(), Some(7));
+        let gone: trc::Result<u32> = Err(trc::AuthEvent::Error
+            .into_err()
+            .details("Account not found."));
+        assert_eq!(existing(gone).unwrap(), None);
+        // A store that can't be read is an error, never "no such account"
+        let unreadable: trc::Result<u32> = Err(trc::StoreEvent::DataCorruption.into_err());
+        assert!(existing(unreadable).is_err());
+        let failed: trc::Result<u32> = Err(trc::StoreEvent::UnexpectedError.into_err());
+        assert!(existing(failed).is_err());
     }
 }
