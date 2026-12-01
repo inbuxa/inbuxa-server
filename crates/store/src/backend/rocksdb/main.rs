@@ -215,6 +215,21 @@ pub fn numeric_value_merge(
     Some(bytes)
 }
 
+// inbuxa: R-F181: the store is an OptimisticTransactionDB, which keeps
+// flushed memtables in memory so commits can check for write conflicts.
+// Left at 0, OptimisticTransactionDB::Open sets the history target to -1,
+// which RocksDB then sizes as max_write_buffer_number * write_buffer_size
+// (4 x 32 MB = 128 MB per column family). Those flushed memtables are only
+// freed once the history is over target, and a WriteBufferManager flush does
+// not free them, so they are not held to db_write_buffer_size. Under steady
+// load that added hundreds of MB of resident memory. One write buffer of
+// history still covers a transaction that spans a memtable switch; our
+// transactions last milliseconds, and a commit that does outrun the history
+// gets TryAgain, which `write` already retries.
+fn memtable_history_size(write_buffer_size: usize) -> i64 {
+    write_buffer_size as i64
+}
+
 fn cf_options(profile: CfProfile, cache: &Cache, write_buffer_size: usize) -> Options {
     let mut block_opts = BlockBasedOptions::default();
     block_opts.set_block_cache(cache);
@@ -224,6 +239,7 @@ fn cf_options(profile: CfProfile, cache: &Cache, write_buffer_size: usize) -> Op
     let mut opts = Options::default();
     opts.set_write_buffer_size(write_buffer_size);
     opts.set_max_write_buffer_number(4);
+    opts.set_max_write_buffer_size_to_maintain(memtable_history_size(write_buffer_size));
 
     match profile {
         CfProfile::PointLookup => {
@@ -311,6 +327,67 @@ mod tests {
         };
         drop(store);
         assert!(!has("v") && !has("c"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // inbuxa: R-F181: every column family the store uses keeps one write
+    // buffer of memtable history, not the 4 x write_buffer_size that
+    // OptimisticTransactionDB would pick on its own.
+    #[tokio::test]
+    async fn memtable_history_is_capped_per_column_family() {
+        let dir = std::env::temp_dir().join(format!("inbuxa-memtable-hist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let config = structs::RocksDbStore {
+            path: dir.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let Store::RocksDb(store) = RocksDbStore::open(config).await.unwrap() else {
+            unreachable!()
+        };
+        drop(store);
+
+        // RocksDB writes the options it actually applied to OPTIONS-<n>.
+        let options_file = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("OPTIONS-") && !name.ends_with(".dbtmp"))
+            })
+            .max()
+            .unwrap();
+        let options = std::fs::read_to_string(options_file).unwrap();
+
+        let mut column_families = Vec::new();
+        for section in options.split("\n[").skip(1) {
+            let Some(name) = section.strip_prefix("CFOptions \"") else {
+                continue;
+            };
+            let name = name.split('"').next().unwrap().to_string();
+            // The binding opens `default` with its own options. The store
+            // never writes to it, so it holds no memtable history.
+            if name == "default" {
+                continue;
+            }
+            let value = |key: &str| {
+                section
+                    .lines()
+                    .find_map(|line| line.trim().strip_prefix(key)?.strip_prefix('='))
+                    .unwrap_or_else(|| panic!("{key} missing for {name}"))
+                    .parse::<i64>()
+                    .unwrap()
+            };
+            // The default 128 MB buffer gives 32 MB write buffers.
+            assert_eq!(
+                value("max_write_buffer_size_to_maintain"),
+                32 * 1024 * 1024,
+                "column family {name} (write_buffer_size {})",
+                value("write_buffer_size")
+            );
+            column_families.push(name);
+        }
+        assert!(column_families.len() >= 29, "{column_families:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
