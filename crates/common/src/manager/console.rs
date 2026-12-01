@@ -30,12 +30,30 @@ pub async fn store_console(store: Store) {
         return;
     }
 
+    console_loop(store, read_stdin_line).await;
+}
+
+// inbuxa: one line from stdin, or None once input has ended (or can't be
+// read); upstream treated end of input as an empty line and spun forever
+fn read_stdin_line() -> Option<String> {
+    let mut input = String::new();
+    match io::stdin().read_line(&mut input) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(input),
+    }
+}
+
+// inbuxa: the command loop, reading lines from `next_line` so a test can
+// drive it
+async fn console_loop(store: Store, mut next_line: impl FnMut() -> Option<String>) {
     loop {
         print!("> ");
         io::stdout().flush().unwrap();
 
-        let mut input = String::new();
-        io::stdin().read_line(&mut input).unwrap();
+        let Some(input) = next_line() else {
+            println!();
+            break;
+        };
         let input = input.trim();
 
         let parts: Vec<&str> = input.split_whitespace().collect();
@@ -59,7 +77,7 @@ pub async fn store_console(store: Store) {
 
                     if from_subspace != to_subspace {
                         println!("Keys must be in the same subspace.");
-                        return;
+                        continue;
                     }
 
                     store
@@ -108,7 +126,7 @@ pub async fn store_console(store: Store) {
 
                         if from_key.subspace != to_key.subspace {
                             println!("Keys must be in the same subspace.");
-                            return;
+                            continue;
                         }
 
                         let mut total = 0;
@@ -126,11 +144,10 @@ pub async fn store_console(store: Store) {
                         if total > 0 {
                             print!("Are you sure you want to delete {total} keys? (y/N): ");
                             io::stdout().flush().unwrap();
-                            let mut response = String::new();
-                            io::stdin().read_line(&mut response).unwrap();
+                            let response = next_line().unwrap_or_default();
                             if !response.trim().eq_ignore_ascii_case("y") {
                                 println!("Aborted.");
-                                return;
+                                continue;
                             }
 
                             store
@@ -190,7 +207,16 @@ pub async fn store_console(store: Store) {
                 if parts.len() < 2 {
                     println!("Usage: put <key> [<value>]");
                 } else if let Some(key) = parse_key(parts[1]) {
-                    let value = parts.get(2).map(|v| parse_value(v)).unwrap_or_default();
+                    let value = match parts.get(2) {
+                        Some(value) => match parse_value(value) {
+                            Some(value) => value,
+                            None => {
+                                println!("Invalid value: not valid base64");
+                                continue;
+                            }
+                        },
+                        None => Vec::new(),
+                    };
                     println!("Putting key: {key:?}");
 
                     let mut key = key.into_iter();
@@ -223,7 +249,11 @@ pub async fn store_console(store: Store) {
 
 fn parse_key(input: &str) -> Option<Vec<u8>> {
     let result = if let Some(key) = input.strip_prefix("base64:") {
-        base64_decode(key)
+        let Some(key) = base64_decode(key) else {
+            println!("Invalid key: not valid base64");
+            return None;
+        };
+        key
     } else {
         parse_binary(input)
     };
@@ -235,18 +265,17 @@ fn parse_key(input: &str) -> Option<Vec<u8>> {
     }
 }
 
-fn parse_value(input: &str) -> Vec<u8> {
+fn parse_value(input: &str) -> Option<Vec<u8>> {
     if let Some(key) = input.strip_prefix("base64:") {
         base64_decode(key)
     } else {
-        parse_binary(input)
+        Some(parse_binary(input))
     }
 }
 
-fn base64_decode(input: &str) -> Vec<u8> {
-    general_purpose::STANDARD
-        .decode(input)
-        .expect("Failed to decode base64")
+// inbuxa: None for input that isn't base64, rather than a panic
+fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    general_purpose::STANDARD.decode(input).ok()
 }
 
 fn parse_binary(input: &str) -> Vec<u8> {
@@ -314,5 +343,76 @@ struct RawValue(Vec<u8>);
 impl Deserialize for RawValue {
     fn deserialize(bytes: &[u8]) -> trc::Result<Self> {
         Ok(RawValue(bytes.to_vec()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use store::backend::ephemeral::EphemeralStore;
+
+    /// Feeds the console these lines, then end of input. Panics if the
+    /// console keeps asking after it was told input has ended.
+    async fn run(store: Store, lines: &[&str]) {
+        let mut lines = lines.iter().map(|l| format!("{l}\n"));
+        let mut past_end = 0;
+        console_loop(store, move || {
+            let line = lines.next();
+            if line.is_none() {
+                past_end += 1;
+                assert!(past_end < 10, "console kept reading after end of input");
+            }
+            line
+        })
+        .await;
+    }
+
+    async fn has_key(store: &Store, key: &[u8]) -> bool {
+        store
+            .get_value::<RawValue>(AnyKey {
+                subspace: key[0],
+                key: key[1..].to_vec(),
+            })
+            .await
+            .unwrap()
+            .is_some()
+    }
+
+    #[tokio::test]
+    async fn end_of_input_ends_the_console() {
+        run(EphemeralStore::open(), &[]).await;
+        run(EphemeralStore::open(), &["help"]).await;
+    }
+
+    #[tokio::test]
+    async fn bad_base64_is_refused_not_a_crash() {
+        let store = EphemeralStore::open();
+        run(
+            store.clone(),
+            &["get base64:!!!", "put base64:!!! x", "put a1 base64:!!!"],
+        )
+        .await;
+        assert!(!has_key(&store, b"a1").await);
+    }
+
+    #[tokio::test]
+    async fn a_mistake_goes_back_to_the_prompt() {
+        let store = EphemeralStore::open();
+        run(
+            store.clone(),
+            &[
+                "put a1 one",
+                "scan a0 b9",
+                "delete a0 b9",
+                // declined
+                "delete a0 a9",
+                "n",
+                // still reading: this runs after the mistakes above
+                "put a2 two",
+            ],
+        )
+        .await;
+        assert!(has_key(&store, b"a1").await);
+        assert!(has_key(&store, b"a2").await);
     }
 }
