@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use super::{HttpStore, HttpStoreConfig};
@@ -11,11 +13,20 @@ use compact_str::ToCompactString;
 use rand::seq::IndexedRandom;
 use std::{
     borrow::Cow,
-    io::{BufRead, BufReader},
+    io::{self, BufRead, BufReader, Read},
     sync::{Arc, atomic::Ordering},
     time::Instant,
 };
 use utils::HttpLimitResponse;
+
+/// inbuxa: a gzipped list may expand to at most this many times its maximum
+/// download size. A list that expands further is refused, not cut short.
+const GZIP_MAX_EXPANSION: usize = 16;
+
+/// inbuxa: the longest line read from a list. A longer line is read through
+/// and dropped without being held whole, so one line with no newline can't
+/// take the memory a whole list may.
+const MAX_LINE_SIZE: usize = 1024 * 1024;
 
 const BROWSER_USER_AGENTS: [&str; 5] = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -134,23 +145,14 @@ impl HttpStore {
                     .details("Resource is too large")
             })?;
 
-        let reader: Box<dyn std::io::Read + Sync + Send> = if self.config.gzipped {
-            Box::new(flate2::read::GzDecoder::new(&bytes[..]))
-        } else {
-            Box::new(&bytes[..])
-        };
-
-        let entries = self
-            .config
-            .parse_entries(BufReader::new(reader))
-            .map_err(|err| {
-                trc::StoreEvent::HttpStoreError
-                    .into_err()
-                    .reason(err)
-                    .ctx(trc::Key::Url, self.config.url.to_compact_string())
-                    .ctx(trc::Key::Elapsed, time.elapsed())
-                    .details("Failed to read line")
-            })?;
+        let entries = self.config.parse_body(&bytes).map_err(|err| {
+            trc::StoreEvent::HttpStoreError
+                .into_err()
+                .reason(err)
+                .ctx(trc::Key::Url, self.config.url.to_compact_string())
+                .ctx(trc::Key::Elapsed, time.elapsed())
+                .details("Failed to read line")
+        })?;
 
         trc::event!(
             Store(trc::StoreEvent::HttpStoreFetch),
@@ -164,18 +166,50 @@ impl HttpStore {
 }
 
 impl HttpStoreConfig {
+    /// inbuxa: reads a downloaded list, gunzipping it first when it is
+    /// gzipped. The download is already capped at max_size; inherited code
+    /// gunzipped it with no limit, so a small file could expand to gigabytes.
+    fn parse_body(&self, bytes: &[u8]) -> io::Result<AHashMap<String, Value<'static>>> {
+        if self.gzipped {
+            let limit = self.max_size.saturating_mul(GZIP_MAX_EXPANSION) as u64;
+            self.parse_entries(BufReader::new(ExpansionLimit {
+                inner: flate2::read::GzDecoder::new(bytes),
+                left: limit,
+                limit,
+            }))
+        } else {
+            self.parse_entries(bytes)
+        }
+    }
+
     fn parse_entries(
         &self,
-        reader: impl BufRead,
+        mut reader: impl BufRead,
     ) -> std::io::Result<AHashMap<String, Value<'static>>> {
         let mut entries = AHashMap::new();
-        for (pos, line) in reader.lines().enumerate() {
-            let line_ = line?;
+        let mut buf = Vec::new();
+        // inbuxa: lines are read with a length cap instead of lines(), which
+        // holds a whole line however long it is
+        for pos in 0usize.. {
+            let Some(kept) = read_line_capped(&mut reader, &mut buf, MAX_LINE_SIZE)? else {
+                break;
+            };
+            if !kept {
+                continue;
+            }
+            let line_ = std::str::from_utf8(&buf).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "stream did not contain valid UTF-8",
+                )
+            })?;
 
             match &self.format {
                 HttpStoreFormat::List => {
                     let line = line_.trim();
-                    if !line.is_empty() {
+                    // inbuxa: an entry longer than max_entry_size is
+                    // skipped; inherited code limited only CSV entries
+                    if !line.is_empty() && line.len() <= self.max_entry_size {
                         entries.insert(lookup_key(line).into_owned(), Value::Integer(1));
                     }
                 }
@@ -247,6 +281,86 @@ impl HttpStoreConfig {
     }
 }
 
+/// inbuxa: reading past `limit` bytes is an error, so a gzipped list that
+/// expands too far is refused rather than stored cut short.
+struct ExpansionLimit<R> {
+    inner: R,
+    left: u64,
+    limit: u64,
+}
+
+impl<R: Read> Read for ExpansionLimit<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if self.left == 0 {
+            // At the limit: the list is fine only if nothing follows.
+            let mut probe = [0u8; 1];
+            return match self.inner.read(&mut probe)? {
+                0 => Ok(0),
+                _ => Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("list is larger than {} bytes once decompressed", self.limit),
+                )),
+            };
+        }
+        let max = buf
+            .len()
+            .min(usize::try_from(self.left).unwrap_or(usize::MAX));
+        let read = self.inner.read(&mut buf[..max])?;
+        self.left -= read as u64;
+        Ok(read)
+    }
+}
+
+/// inbuxa: reads the next line into `line`, without its "\n" or "\r\n".
+/// Returns None at the end of the input, and Some(false) for a line longer
+/// than `max` bytes, which is read through and dropped rather than kept.
+fn read_line_capped(
+    reader: &mut impl BufRead,
+    line: &mut Vec<u8>,
+    max: usize,
+) -> io::Result<Option<bool>> {
+    line.clear();
+    let mut read_any = false;
+    let mut too_long = false;
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(available) => available,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        if available.is_empty() {
+            break;
+        }
+        read_any = true;
+        let (part, used, ended) = match available.iter().position(|&b| b == b'\n') {
+            Some(newline) => (&available[..newline], newline + 1, true),
+            None => (available, available.len(), false),
+        };
+        if !too_long {
+            if line.len() + part.len() > max {
+                too_long = true;
+                line.clear();
+            } else {
+                line.extend_from_slice(part);
+            }
+        }
+        reader.consume(used);
+        if ended {
+            break;
+        }
+    }
+    if !read_any {
+        return Ok(None);
+    }
+    if line.last() == Some(&b'\r') {
+        line.pop();
+    }
+    Ok(Some(!too_long))
+}
+
 fn lookup_key(key: &str) -> Cow<'_, str> {
     if key.bytes().any(|b| !b.is_ascii() || b.is_ascii_uppercase()) {
         Cow::Owned(key.to_lowercase())
@@ -265,8 +379,8 @@ mod tests {
         time::Duration,
     };
 
-    fn http_store(format: HttpStoreFormat, feed: &str) -> Arc<HttpStore> {
-        let config = HttpStoreConfig {
+    fn test_config(format: HttpStoreFormat) -> HttpStoreConfig {
+        HttpStoreConfig {
             id: "test".into(),
             url: "https://lists.example.org/feed".into(),
             retry: 0,
@@ -277,7 +391,18 @@ mod tests {
             max_entries: 100,
             max_entry_size: 512,
             format,
-        };
+        }
+    }
+
+    fn gzip(data: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        encoder.write_all(data).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn http_store(format: HttpStoreFormat, feed: &str) -> Arc<HttpStore> {
+        let config = test_config(format);
         let entries = config
             .parse_entries(feed.as_bytes())
             .expect("feed is readable");
@@ -344,6 +469,87 @@ mod tests {
         assert_eq!(
             store.get("EXAMPLE.org"),
             Some(Value::Text("Some Value".into()))
+        );
+    }
+
+    // inbuxa: a small gzip that expands past 16 times max_size is refused
+    // as a whole, with or without newlines, rather than stored cut short.
+    #[test]
+    fn gzip_expanding_past_the_limit_is_refused() {
+        let mut config = test_config(HttpStoreFormat::List);
+        config.gzipped = true;
+        config.max_size = 64 * 1024;
+        let limit = config.max_size * GZIP_MAX_EXPANSION;
+
+        for body in [
+            "evil.example\n".repeat(limit / 13 + 1).into_bytes(),
+            vec![b'a'; limit + 1],
+        ] {
+            let gzipped = gzip(&body);
+            assert!(gzipped.len() < config.max_size);
+            let err = config.parse_body(&gzipped).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert!(err.to_string().contains("decompressed"), "{err}");
+        }
+
+        // Exactly at the limit is fine.
+        let mut body = "ok.example\n".repeat(limit / 11).into_bytes();
+        body.resize(limit, b'\n');
+        let entries = config.parse_body(&gzip(&body)).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(entries.contains_key("ok.example"));
+    }
+
+    #[test]
+    fn gzipped_list_parses() {
+        let mut config = test_config(HttpStoreFormat::List);
+        config.gzipped = true;
+        let entries = config
+            .parse_body(&gzip(b"Spam.Example\r\n\n  junk.example  \nlast.example"))
+            .unwrap();
+        let mut keys: Vec<_> = entries.keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["junk.example", "last.example", "spam.example"]);
+    }
+
+    // inbuxa: a List line longer than max_entry_size is skipped, and one
+    // longer than MAX_LINE_SIZE is read through without being kept.
+    #[test]
+    fn long_list_lines_are_skipped() {
+        let config = test_config(HttpStoreFormat::List);
+        let feed = format!(
+            "{}\nshort.example\n{}\nafter.example\n{}",
+            "x".repeat(config.max_entry_size + 1),
+            "y".repeat(MAX_LINE_SIZE + 10),
+            "z".repeat(MAX_LINE_SIZE * 3),
+        );
+        let entries = config.parse_body(feed.as_bytes()).unwrap();
+        let mut keys: Vec<_> = entries.keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["after.example", "short.example"]);
+
+        // An entry of exactly max_entry_size is kept.
+        let entry = "e".repeat(config.max_entry_size);
+        let entries = config.parse_body(entry.as_bytes()).unwrap();
+        assert!(entries.contains_key(&entry));
+    }
+
+    #[test]
+    fn capped_lines_split_like_lines() {
+        let mut reader = BufReader::with_capacity(4, &b"ab\r\n\nlonger line\ncd"[..]);
+        let mut line = Vec::new();
+        let mut lines = Vec::new();
+        while let Some(kept) = read_line_capped(&mut reader, &mut line, 8).unwrap() {
+            lines.push((kept, String::from_utf8(line.clone()).unwrap()));
+        }
+        assert_eq!(
+            lines,
+            [
+                (true, "ab".to_string()),
+                (true, String::new()),
+                (false, String::new()),
+                (true, "cd".to_string()),
+            ]
         );
     }
 }
