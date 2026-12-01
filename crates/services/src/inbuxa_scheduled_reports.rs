@@ -13,7 +13,7 @@
 //! (RP-1 to RP-8) and mailed signed (RP-14) to accounts on this server
 //! (RP-23).
 
-use common::{BuildServer, Inner, KV_LOCK_TASK, Server};
+use common::{BuildServer, Inner, KV_LOCK_TASK, Server, telemetry::metrics::store::StoredMetric};
 use inbuxa_features::{
     deliverability::{self as dlv, DkimState, ListingState},
     scheduled_reports::{self as model, Report, Run, RunStatus, Section},
@@ -26,7 +26,7 @@ use registry::{
     schema::{
         enums::{DkimAuthResult, DmarcActionDisposition, DmarcResult, StorageQuota, TlsResultType},
         prelude::{Object, ObjectInner, ObjectType, Property},
-        structs::{Account, Certificate, Domain, UserRoles},
+        structs::{Account, Certificate, Domain, Metric, UserRoles},
     },
     types::EnumImpl,
 };
@@ -289,10 +289,26 @@ async fn build(server: &Server, report: &Report, from: u64, to: u64) -> trc::Res
         failing: None,
     };
     let tenant = report.tenant_id;
+    // The metric samples, read once for every section that wants them
+    let mut samples = None;
     for section in report.effective_sections() {
         let part = match section {
-            Section::MailFlow => mail_flow(server, from, to).await?,
-            Section::Queue => queue(server, from, to).await?,
+            Section::MailFlow => {
+                mail_flow(
+                    Samples::once(&mut samples, server, from, to).await?,
+                    from,
+                    to,
+                )
+                .await?
+            }
+            Section::Queue => {
+                queue(
+                    Samples::once(&mut samples, server, from, to).await?,
+                    from,
+                    to,
+                )
+                .await?
+            }
             Section::Spoofing => spoofing(server, tenant, from, to, &mut built.attention).await?,
             Section::TlsFailures => {
                 tls_failures(server, tenant, from, to, &mut built.attention).await?
@@ -303,8 +319,22 @@ async fn build(server: &Server, report: &Report, from: u64, to: u64) -> trc::Res
                 built.failing = Some(failing);
                 part
             }
-            Section::Security => security(server, from, to).await?,
-            Section::Storage => storage(server, tenant, from, to, &mut built.attention).await?,
+            Section::Security => {
+                security(
+                    Samples::once(&mut samples, server, from, to).await?,
+                    from,
+                    to,
+                )
+                .await?
+            }
+            Section::Storage => {
+                // The totals of people and domains are for the whole server
+                let samples = match tenant {
+                    None => Some(Samples::once(&mut samples, server, from, to).await?),
+                    Some(_) => None,
+                };
+                storage(server, tenant, samples, from, to, &mut built.attention).await?
+            }
             Section::Certificates => certificates(server, to, &mut built.attention).await?,
         };
         if let Some(part) = part {
@@ -369,42 +399,129 @@ fn csv(header: &[&str], rows: &[Vec<String>]) -> String {
     out
 }
 
+/// The metrics the report's sections read.
+const MAIL_FLOW_COUNTERS: [&str; 5] = [
+    "queue.message-queued",
+    "queue.authenticated-message-queued",
+    "message-ingest.spam",
+    "queue.dsn-queued",
+    "message-ingest.ham",
+];
+const DELIVERY_TIME: &str = "delivery.total-time";
+const QUEUE_GAUGE: &str = "queue.count";
+const SECURITY_COUNTERS: [&str; 6] = [
+    "auth.failed",
+    "security.authentication-ban",
+    "security.abuse-ban",
+    "security.scan-ban",
+    "security.loiter-ban",
+    "security.ip-blocked",
+];
+const STORAGE_GAUGES: [(&str, &str); 2] = [("user.count", "people"), ("domain.count", "domains")];
+
+/// The stored metric samples a report reads: this period and the one before
+/// it, read once for all its sections and only for the metrics they look
+/// at. (Each section used to read every sample of every metric again.)
+struct Samples {
+    list: Vec<StoredMetric>,
+    /// The id each period bound maps to, worked out once so that every
+    /// section cuts the samples at the same place.
+    bounds: Vec<(u64, Option<u64>)>,
+}
+
+impl Samples {
+    /// The samples, read on first use.
+    async fn once<'x>(
+        slot: &'x mut Option<Samples>,
+        server: &Server,
+        from: u64,
+        to: u64,
+    ) -> trc::Result<&'x Samples> {
+        if slot.is_none() {
+            *slot = Some(Samples::load(server, from, to).await?);
+        }
+        Ok(slot.as_ref().expect("loaded"))
+    }
+
+    async fn load(server: &Server, from: u64, to: u64) -> trc::Result<Samples> {
+        let bounds: Vec<(u64, Option<u64>)> = [from.saturating_sub(to - from), from, to]
+            .into_iter()
+            .map(|at| (at, SnowflakeIdGenerator::from_timestamp(at)))
+            .collect();
+        let ids = bounds.iter().filter_map(|(_, id)| *id);
+        let list = match (ids.clone().min(), ids.max()) {
+            (Some(first), Some(last)) => {
+                let wanted = MAIL_FLOW_COUNTERS
+                    .iter()
+                    .chain(&SECURITY_COUNTERS)
+                    .chain(&[DELIVERY_TIME, QUEUE_GAUGE])
+                    .chain(STORAGE_GAUGES.iter().map(|(name, _)| name))
+                    .filter_map(|name| MetricType::parse(name))
+                    .collect::<Vec<_>>();
+                server
+                    .read_metrics(first, last, true, |sample| {
+                        wanted.contains(&metric_type(&sample.metric))
+                    })
+                    .await?
+            }
+            _ => Vec::new(),
+        };
+        Ok(Samples { list, bounds })
+    }
+
+    /// The samples a read of [from, to] would give, in order; None when
+    /// either bound has no id.
+    fn between(&self, from: u64, to: u64) -> Option<impl Iterator<Item = &StoredMetric>> {
+        let id = |at: u64| match self.bounds.iter().find(|(bound, _)| *bound == at) {
+            Some((_, id)) => *id,
+            None => SnowflakeIdGenerator::from_timestamp(at),
+        };
+        let (from_id, to_id) = (id(from)?, id(to)?);
+        Some(
+            self.list
+                .iter()
+                .filter(move |sample| sample.id >= from_id && sample.id <= to_id),
+        )
+    }
+}
+
+fn metric_type(metric: &Metric) -> MetricType {
+    match metric {
+        Metric::Counter(c) | Metric::Gauge(c) => c.metric,
+        Metric::Histogram(h) => h.metric,
+    }
+}
+
 /// Counter totals for each metric over [from, to), all nodes.
-async fn counters(server: &Server, from: u64, to: u64, names: &[&str]) -> trc::Result<Vec<u64>> {
+fn counters(samples: &Samples, from: u64, to: u64, names: &[&str]) -> Vec<u64> {
     let wanted: Vec<Option<MetricType>> = names.iter().map(|n| MetricType::parse(n)).collect();
     let mut totals = vec![0u64; names.len()];
-    let (Some(from_id), Some(to_id)) = (
-        SnowflakeIdGenerator::from_timestamp(from),
-        SnowflakeIdGenerator::from_timestamp(to),
-    ) else {
-        return Ok(totals);
+    let Some(samples) = samples.between(from, to) else {
+        return totals;
     };
-    for sample in server.read_metrics(from_id, to_id, true, |_| true).await? {
-        if let registry::schema::structs::Metric::Counter(c) = &sample.metric
+    for sample in samples {
+        if let Metric::Counter(c) = &sample.metric
             && let Some(i) = wanted.iter().position(|w| *w == Some(c.metric))
         {
             totals[i] += c.count;
         }
     }
-    Ok(totals)
+    totals
 }
 
 /// Each node's histogram totals only grow (until a restart), so the period's
 /// count and sum are the positive steps between its samples.
-async fn histogram(server: &Server, from: u64, to: u64, name: &str) -> trc::Result<(u64, u64)> {
+fn histogram(samples: &Samples, from: u64, to: u64, name: &str) -> (u64, u64) {
     let Some(wanted) = MetricType::parse(name) else {
-        return Ok((0, 0));
+        return (0, 0);
     };
-    let (Some(from_id), Some(to_id)) = (
-        SnowflakeIdGenerator::from_timestamp(from),
-        SnowflakeIdGenerator::from_timestamp(to),
-    ) else {
-        return Ok((0, 0));
+    let Some(samples) = samples.between(from, to) else {
+        return (0, 0);
     };
     let mut last: HashMap<u64, (u64, u64)> = HashMap::new();
     let (mut count, mut sum) = (0, 0);
-    for sample in server.read_metrics(from_id, to_id, true, |_| true).await? {
-        if let registry::schema::structs::Metric::Histogram(h) = &sample.metric
+    for sample in samples {
+        if let Metric::Histogram(h) = &sample.metric
             && h.metric == wanted
         {
             let node = SnowflakeIdGenerator::to_node_id(sample.id);
@@ -418,45 +535,32 @@ async fn histogram(server: &Server, from: u64, to: u64, name: &str) -> trc::Resu
             last.insert(node, (h.count, h.sum));
         }
     }
-    Ok((count, sum))
+    (count, sum)
 }
 
 /// A gauge's first and last readings in [from, to).
-async fn gauge(server: &Server, from: u64, to: u64, name: &str) -> trc::Result<Option<(u64, u64)>> {
-    let Some(wanted) = MetricType::parse(name) else {
-        return Ok(None);
-    };
-    let (Some(from_id), Some(to_id)) = (
-        SnowflakeIdGenerator::from_timestamp(from),
-        SnowflakeIdGenerator::from_timestamp(to),
-    ) else {
-        return Ok(None);
-    };
+fn gauge(samples: &Samples, from: u64, to: u64, name: &str) -> Option<(u64, u64)> {
+    let wanted = MetricType::parse(name)?;
+    let samples = samples.between(from, to)?;
     let mut first = None;
     let mut last = None;
-    for sample in server.read_metrics(from_id, to_id, true, |_| true).await? {
-        if let registry::schema::structs::Metric::Gauge(g) = &sample.metric
+    for sample in samples {
+        if let Metric::Gauge(g) = &sample.metric
             && g.metric == wanted
         {
             first.get_or_insert(g.count);
             last = Some(g.count);
         }
     }
-    Ok(first.zip(last))
+    first.zip(last)
 }
 
 /// RP-1.
-async fn mail_flow(server: &Server, from: u64, to: u64) -> trc::Result<Option<Part>> {
-    const NAMES: [&str; 5] = [
-        "queue.message-queued",
-        "queue.authenticated-message-queued",
-        "message-ingest.spam",
-        "queue.dsn-queued",
-        "message-ingest.ham",
-    ];
+async fn mail_flow(samples: &Samples, from: u64, to: u64) -> trc::Result<Option<Part>> {
+    const NAMES: [&str; 5] = MAIL_FLOW_COUNTERS;
     let len = to - from;
-    let now = counters(server, from, to, &NAMES).await?;
-    let before = counters(server, from.saturating_sub(len), from, &NAMES).await?;
+    let now = counters(samples, from, to, &NAMES);
+    let before = counters(samples, from.saturating_sub(len), from, &NAMES);
     if now.iter().all(|n| *n == 0) && before.iter().all(|n| *n == 0) {
         return Ok(None);
     }
@@ -484,7 +588,7 @@ async fn mail_flow(server: &Server, from: u64, to: u64) -> trc::Result<Option<Pa
             change(now[3], before[3])
         ),
     ];
-    let (count, sum) = histogram(server, from, to, "delivery.total-time").await?;
+    let (count, sum) = histogram(samples, from, to, DELIVERY_TIME);
     if count > 0 {
         let avg_ms = sum / count;
         lines.push(if avg_ms < 1000 {
@@ -502,8 +606,8 @@ async fn mail_flow(server: &Server, from: u64, to: u64) -> trc::Result<Option<Pa
 }
 
 /// RP-2.
-async fn queue(server: &Server, from: u64, to: u64) -> trc::Result<Option<Part>> {
-    let Some((_, waiting)) = gauge(server, from, to, "queue.count").await? else {
+async fn queue(samples: &Samples, from: u64, to: u64) -> trc::Result<Option<Part>> {
+    let Some((_, waiting)) = gauge(samples, from, to, QUEUE_GAUGE) else {
         return Ok(None);
     };
     if waiting == 0 {
@@ -907,18 +1011,11 @@ async fn deliverability(
 }
 
 /// RP-6.
-async fn security(server: &Server, from: u64, to: u64) -> trc::Result<Option<Part>> {
-    const NAMES: [&str; 6] = [
-        "auth.failed",
-        "security.authentication-ban",
-        "security.abuse-ban",
-        "security.scan-ban",
-        "security.loiter-ban",
-        "security.ip-blocked",
-    ];
+async fn security(samples: &Samples, from: u64, to: u64) -> trc::Result<Option<Part>> {
+    const NAMES: [&str; 6] = SECURITY_COUNTERS;
     let len = to - from;
-    let now = counters(server, from, to, &NAMES).await?;
-    let before = counters(server, from.saturating_sub(len), from, &NAMES).await?;
+    let now = counters(samples, from, to, &NAMES);
+    let before = counters(samples, from.saturating_sub(len), from, &NAMES);
     if now.iter().all(|n| *n == 0) {
         return Ok(None);
     }
@@ -962,6 +1059,7 @@ async fn security(server: &Server, from: u64, to: u64) -> trc::Result<Option<Par
 async fn storage(
     server: &Server,
     tenant: Option<u32>,
+    samples: Option<&Samples>,
     from: u64,
     to: u64,
     attention: &mut Vec<String>,
@@ -1024,9 +1122,9 @@ async fn storage(
             ));
         }
     }
-    if tenant.is_none() {
-        for (name, what) in [("user.count", "people"), ("domain.count", "domains")] {
-            if let Some((first, last)) = gauge(server, from, to, name).await?
+    if let Some(samples) = samples {
+        for (name, what) in STORAGE_GAUGES {
+            if let Some((first, last)) = gauge(samples, from, to, name)
                 && first != last
             {
                 lines.push(format!(
@@ -1263,6 +1361,92 @@ mod tests {
     use inbuxa_features::deliverability::{
         Address as DlvAddress, DomainReport, Listing, SpfResult,
     };
+
+    // The report's metric sections on fixed samples: two nodes (an id's low
+    // 9 bits), samples on the period's bounds (a read takes both bounds in)
+    // and past its end.
+    #[tokio::test]
+    async fn metric_sections_from_samples() {
+        use registry::schema::structs::{MetricCount, MetricSum};
+        const B: u64 = 1 << 30;
+        let (prev, from, to) = (999_900, 1_000_000, 1_000_100);
+        let (p, f, t) = (B, 2 * B, 3 * B);
+        let count = |id: u64, name: &str, count: u64, gauge: bool| {
+            let c = MetricCount {
+                count,
+                metric: MetricType::parse(name).unwrap(),
+            };
+            StoredMetric {
+                id,
+                metric: if gauge {
+                    Metric::Gauge(c)
+                } else {
+                    Metric::Counter(c)
+                },
+            }
+        };
+        let hist = |id: u64, count: u64, sum: u64| StoredMetric {
+            id,
+            metric: Metric::Histogram(MetricSum {
+                count,
+                sum,
+                metric: MetricType::parse(DELIVERY_TIME).unwrap(),
+            }),
+        };
+        let mut list = vec![
+            count(p + 1, "auth.failed", 6, false),
+            count(f - 1, "queue.message-queued", 10, false),
+            count(f, "queue.message-queued", 5, false),
+            hist(f + 1, 10, 1000),
+            hist(f + 2, 5, 500),
+            count(f + 3, QUEUE_GAUGE, 4, true),
+            count(f + 5, "user.count", 3, true),
+            count(f + 10, "queue.authenticated-message-queued", 2, false),
+            count(f + 20, "message-ingest.spam", 1, false),
+            count(f + 30, "queue.dsn-queued", 3, false),
+            count(f + 40, "auth.failed", 3, false),
+            count(f + 50, "security.scan-ban", 2, false),
+            hist(f + 513, 14, 1800),
+            hist(f + 514, 7, 900),
+            count(f + 200, QUEUE_GAUGE, 9, true),
+            count(f + 300, "user.count", 5, true),
+            count(t, "queue.message-queued", 7, false),
+            count(t + 1, "queue.message-queued", 100, false),
+            count(t + 2, QUEUE_GAUGE, 50, true),
+        ];
+        list.sort_by_key(|s| s.id);
+        let samples = Samples {
+            list,
+            bounds: vec![(prev, Some(p)), (from, Some(f)), (to, Some(t))],
+        };
+
+        let part = mail_flow(&samples, from, to).await.unwrap().unwrap();
+        assert_eq!(
+            part.lines,
+            [
+                "Received: 10 messages (down 33%)",
+                "Sent by your people: 2 messages",
+                "Delivered as spam: 1 message",
+                "Bounced: 3 messages",
+                "Average delivery time: 200 ms",
+            ]
+        );
+        let part = queue(&samples, from, to).await.unwrap().unwrap();
+        assert_eq!(
+            part.lines,
+            ["9 messages waiting to be delivered at the end of the period."]
+        );
+        let part = security(&samples, from, to).await.unwrap().unwrap();
+        assert_eq!(
+            part.lines,
+            [
+                "Failed sign-ins: 3 (down 50%)",
+                "Addresses banned: 2 (sign-in 0, abuse 0, scanning 2, loitering 0)",
+            ]
+        );
+        assert_eq!(gauge(&samples, from, to, "user.count"), Some((3, 5)));
+        assert_eq!(gauge(&samples, from, to, "domain.count"), None);
+    }
 
     #[test]
     fn numbers_and_changes() {
