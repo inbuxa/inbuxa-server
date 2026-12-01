@@ -565,13 +565,20 @@ pub async fn relay_tests() {
     }
 }
 
-/// The `inbuxa-relay` binary: `INBUXA_RELAY_BIN`, or the workspace's debug
-/// build.
+/// The `inbuxa-relay` binary: `INBUXA_RELAY_BIN`, or the debug build beside
+/// this test binary (`<target>/debug/deps/`), so a `CARGO_TARGET_DIR` is
+/// followed.
 fn relay_binary() -> std::path::PathBuf {
     std::env::var_os("INBUXA_RELAY_BIN")
         .map(Into::into)
         .unwrap_or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/inbuxa-relay")
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| Some(exe.parent()?.parent()?.join("inbuxa-relay")))
+                .unwrap_or_else(|| {
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../target/debug/inbuxa-relay")
+                })
         })
 }
 
@@ -922,7 +929,7 @@ pub async fn link(test: &mut TestServer) {
     let binary = relay_binary();
     assert!(
         binary.exists(),
-        "{} is missing: run cargo build -p inbuxa-relay --features test-mx",
+        "{} is missing: run cargo build -p inbuxa-relay --features test-mx, or set INBUXA_RELAY_BIN",
         binary.display()
     );
     let jane = admin
