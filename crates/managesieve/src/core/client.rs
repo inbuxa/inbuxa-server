@@ -24,23 +24,9 @@ impl<T: SessionStream> Session<T> {
 
         loop {
             match self.receiver.parse(&mut bytes) {
-                Ok(request) => match self.validate_request(request).await {
-                    Ok(request) => {
-                        requests.push(request);
-                    }
-                    Err(err) => {
-                        let mut disconnect = err.must_disconnect();
-
-                        if let Err(err) = self.write_error(err).await {
-                            trc::error!(err.span_id(self.session_id));
-                            disconnect = true;
-                        }
-
-                        if disconnect {
-                            return SessionResult::Close;
-                        }
-                    }
-                },
+                Ok(request) => {
+                    requests.push(request);
+                }
                 Err(receiver::Error::NeedsMoreData) => {
                     break;
                 }
@@ -103,6 +89,25 @@ impl<T: SessionStream> Session<T> {
                     .await;
                 return SessionResult::Close;
             }
+            // inbuxa: each command is checked against the state it runs in,
+            // not the one the buffer was read in: a command pipelined after
+            // UNAUTHENTICATE ran signed out, past the check, and panicked
+            let request = match self.validate_request(request).await {
+                Ok(request) => request,
+                Err(err) => {
+                    let mut disconnect = err.must_disconnect();
+
+                    if let Err(err) = self.write_error(err).await {
+                        trc::error!(err.span_id(self.session_id));
+                        disconnect = true;
+                    }
+
+                    if disconnect {
+                        return SessionResult::Close;
+                    }
+                    continue;
+                }
+            };
             let command = request.command;
             match match command {
                 Command::ListScripts => self.handle_listscripts().await,
