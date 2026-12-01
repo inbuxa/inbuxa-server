@@ -187,12 +187,14 @@ pub async fn scaleout_blob_tests() {
         "ST-18"
     );
 
-    // Test 5: one member unreadable; the others still serve (ST-21)
-    #[cfg(unix)]
+    // Test 5: one member unreadable; the others still serve (ST-21). A file
+    // where its directory was: root, root in a user namespace (`unshare -r`)
+    // too, reads a mode 000 directory anyway
     {
-        use std::os::unix::fs::PermissionsExt;
         let broken = 1usize;
-        std::fs::set_permissions(&dirs[broken], std::fs::Permissions::from_mode(0o000)).unwrap();
+        let aside = dirs[broken].with_extension("aside");
+        std::fs::rename(&dirs[broken], &aside).unwrap();
+        std::fs::write(&dirs[broken], b"not a directory").unwrap();
         for (hash, content) in &blobs {
             if *hash == moved.0 {
                 continue;
@@ -223,7 +225,8 @@ pub async fn scaleout_blob_tests() {
                 .is_err(),
             "test 5: a write homed on the broken member fails"
         );
-        std::fs::set_permissions(&dirs[broken], std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_file(&dirs[broken]).unwrap();
+        std::fs::rename(&aside, &dirs[broken]).unwrap();
     }
 
     // Test 4: a recorded member removed: refused, named (ST-20)
