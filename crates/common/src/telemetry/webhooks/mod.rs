@@ -144,7 +144,12 @@ fn spawn_webhook_handler(
         };
 
         if let Err(err) = post_webhook_events(&settings, &wrapper).await {
-            trc::event!(Telemetry(TelemetryEvent::WebhookError), Details = err);
+            // inbuxa: the URL under Url, where its credentials are masked
+            trc::event!(
+                Telemetry(TelemetryEvent::WebhookError),
+                Url = settings.url.clone(),
+                Details = err
+            );
 
             let sent = match webhook_tx.upgrade() {
                 Some(webhook_tx) => webhook_tx.send(wrapper.events.into_inner()).await.is_ok(),
@@ -161,6 +166,13 @@ fn spawn_webhook_handler(
 
         in_flight.store(false, Ordering::Relaxed);
     });
+}
+
+/// inbuxa: why a delivery failed, without the URL: it can carry a
+/// password or a token, and the error event names it under Url, where
+/// those are masked.
+fn post_failed(err: reqwest::Error) -> String {
+    format!("Webhook request failed: {}", err.without_url())
 }
 
 async fn post_webhook_events(
@@ -184,14 +196,13 @@ async fn post_webhook_events(
         .body(body)
         .send()
         .await
-        .map_err(|err| format!("Webhook request to {} failed: {err}", settings.url))?;
+        .map_err(|err| post_failed(err))?;
 
     if response.status().is_success() {
         Ok(())
     } else {
         Err(format!(
-            "Webhook request to {} failed with code {}: {}",
-            settings.url,
+            "Webhook request failed with code {}: {}",
             response.status().as_u16(),
             response.status().canonical_reason().unwrap_or("Unknown")
         ))
@@ -419,5 +430,18 @@ mod tests {
             ..Default::default()
         };
         assert!(send_test(&hook).await.unwrap_err().contains("failed"));
+    }
+
+    // inbuxa: a failed delivery's error names no URL (it is logged under
+    // Url, where its credentials are masked)
+    #[tokio::test]
+    async fn a_failed_delivery_names_no_url() {
+        let url = "http://hook-user:hunter2@127.0.0.1:1/hook?token=hook-secret";
+        let err = reqwest::Client::new().post(url).send().await.unwrap_err();
+        assert!(err.to_string().contains("hook-secret"), "{err}");
+        let err = post_failed(err);
+        for secret in ["hunter2", "hook-secret"] {
+            assert!(!err.contains(secret), "{secret} in {err}");
+        }
     }
 }

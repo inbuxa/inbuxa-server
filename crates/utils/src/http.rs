@@ -183,8 +183,10 @@ pub fn build_http_headers(
             Ok((
                 HeaderName::from_str(k.trim())
                     .map_err(|err| format!("Invalid header {k:?}: {err}",))?,
+                // inbuxa: the header, never its value: it is where an API
+                // key or an Authorization value goes
                 HeaderValue::from_str(v.trim())
-                    .map_err(|err| format!("Invalid value {v:?}: {err}",))?,
+                    .map_err(|err| format!("Invalid value for header {k:?}: {err}",))?,
             ))
         })
         .collect::<Result<Vec<(HeaderName, HeaderValue)>, String>>()?
@@ -234,5 +236,21 @@ mod tests {
             build_http_headers([], None, None, Some("secret"), Some("application/json")).unwrap();
         assert_eq!(headers["authorization"], "Bearer secret");
         assert_eq!(headers["content-type"], "application/json");
+    }
+
+    // inbuxa: a header value that can't be sent is named by its header,
+    // never echoed: it is where an API key goes
+    #[test]
+    fn an_unusable_header_value_is_not_echoed() {
+        let err = build_http_headers(
+            [("X-Api-Key".to_string(), "key-secret\u{7f}".to_string())],
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("X-Api-Key"), "{err}");
+        assert!(!err.contains("key-secret"), "{err}");
     }
 }

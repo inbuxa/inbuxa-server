@@ -1101,17 +1101,21 @@ fn otlp_headers_file(path: &str) -> Result<HeaderMap, String> {
 
 fn parse_otlp_headers(contents: &str) -> Result<HeaderMap, String> {
     let mut headers = HeaderMap::new();
-    for pair in contents
+    // inbuxa: errors say which entry, never its text: it holds the
+    // exporter's token or key
+    for (number, pair) in contents
         .split([',', '\n'])
         .map(str::trim)
         .filter(|pair| !pair.is_empty())
+        .enumerate()
     {
+        let number = number + 1;
         let (name, value) = pair
             .split_once('=')
-            .ok_or_else(|| format!("{pair:?} is not key=value"))?;
+            .ok_or_else(|| format!("header {number} is not key=value"))?;
         let name =
             hyper::header::HeaderName::from_bytes(name.trim().to_ascii_lowercase().as_bytes())
-                .map_err(|_| format!("{:?} is not a header name", name.trim()))?;
+                .map_err(|_| format!("header {number} does not start with a header name"))?;
         let value = hyper::header::HeaderValue::from_str(value.trim())
             .map_err(|_| format!("the value for {name} is not a header value"))?;
         headers.append(name, value);
@@ -1251,5 +1255,14 @@ mod inbuxa_env_tests {
         assert!(parse_otlp_headers("").unwrap().is_empty());
         assert!(parse_otlp_headers("no-equals").is_err());
         assert!(parse_otlp_headers("bad name=1").is_err());
+        // The text of a broken entry is never echoed: it holds the token
+        for broken in [
+            "Authorization: Bearer otlp-secret",
+            "Authorization Bearer otlp-secret=x",
+            "x-api-key=ok,otlp-secret",
+        ] {
+            let err = parse_otlp_headers(broken).unwrap_err();
+            assert!(!err.contains("otlp-secret"), "{err}");
+        }
     }
 }

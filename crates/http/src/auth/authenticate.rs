@@ -59,13 +59,7 @@ impl Authenticator for Server {
 
             let credentials = if mechanism.eq_ignore_ascii_case("basic") {
                 // Decode the base64 encoded credentials
-                decode_plain_auth(token).ok_or_else(|| {
-                    trc::AuthEvent::Error
-                        .into_err()
-                        .details("Failed to decode Basic auth request.")
-                        .id(token.to_string())
-                        .caused_by(trc::location!())
-                })?
+                decode_plain_auth(token).ok_or_else(|| basic_decode_error(token))?
             } else if mechanism.eq_ignore_ascii_case("bearer") {
                 // Enforce anonymous rate limit
                 self.is_http_anonymous_request_allowed(session.remote_ip)
@@ -80,11 +74,7 @@ impl Authenticator for Server {
                 self.is_http_anonymous_request_allowed(session.remote_ip)
                     .await?;
 
-                return Err(trc::AuthEvent::Error
-                    .into_err()
-                    .reason("Unsupported authentication mechanism.")
-                    .details(token.to_string())
-                    .caused_by(trc::location!()));
+                return Err(unsupported_mechanism(mechanism));
             };
 
             // Authenticate
@@ -178,4 +168,44 @@ fn decode_plain_auth(token: &str) -> Option<Credentials> {
                     mfa_token: None,
                 })
         })
+}
+
+/// inbuxa: a Basic credential that doesn't decode is still a credential (a
+/// password sent without base64, say): the error gives its length only.
+fn basic_decode_error(token: &str) -> trc::Error {
+    trc::AuthEvent::Error
+        .into_err()
+        .details("Failed to decode Basic auth request.")
+        .ctx(trc::Key::Size, token.len())
+        .caused_by(trc::location!())
+}
+
+/// inbuxa: an unknown scheme's credential (`Token <key>`, `ApiKey ...`)
+/// stays out of the error; the scheme's name is enough.
+fn unsupported_mechanism(mechanism: &str) -> trc::Error {
+    trc::AuthEvent::Error
+        .into_err()
+        .reason("Unsupported authentication mechanism.")
+        .details(mechanism.chars().take(32).collect::<String>())
+        .caused_by(trc::location!())
+}
+
+#[cfg(test)]
+mod credential_error_tests {
+    use super::*;
+
+    #[test]
+    fn auth_errors_carry_no_credential() {
+        for err in [
+            basic_decode_error("john:hunter2-not-base64"),
+            unsupported_mechanism("Token"),
+        ] {
+            let text = format!("{:?}", err.keys());
+            assert!(!text.contains("hunter2"), "{text}");
+        }
+        assert_eq!(
+            unsupported_mechanism("Token").value_as_str(trc::Key::Details),
+            Some("Token")
+        );
+    }
 }
