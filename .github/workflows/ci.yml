@@ -446,7 +446,7 @@ jobs:
           also="$(for t in ${TAGS#"$VERSION"}; do printf ' `:%s`' "$t"; done)"
           body="Container image: \`$image\` (linux/amd64, linux/arm64); also$also.
 
-          Binaries for a host install are attached: \`inbuxa-linux-amd64.tar.gz\` and \`inbuxa-linux-arm64.tar.gz\`, with \`SHA256SUMS\`. Each is the binary out of this release's image for that architecture, so it is the same build. The image grants it \`cap_net_bind_service\`; a host install has to grant that itself (\`setcap\`, or \`AmbientCapabilities\` in the unit) to bind port 25.
+          Binaries for a host install are attached: \`inbuxa-linux-amd64.tar.gz\` and \`inbuxa-linux-arm64.tar.gz\`, with \`SHA256SUMS\`. Each is the binary out of this release's image for that architecture, so it is the same build. To bind port 25 and the other ports below 1024, a host install grants \`CAP_NET_BIND_SERVICE\` (\`AmbientCapabilities\` in the unit, or \`setcap\`) or moves the listeners with \`INBUXA_LISTENER_PORTS\`. The image sets no file capability; Docker lets it bind those ports on its own networks.
 
           inbuxa Relay, the edge relay, ships from the same tag: image \`$relay\` (linux/amd64, linux/arm64), and static binaries \`inbuxa-relay-x86_64-linux-musl\` and \`inbuxa-relay-aarch64-linux-musl\`, each with a \`.sig\` file by the inbuxa release key. inbuxa-admin's Relays page takes a binary and its \`.sig\` to upgrade a relay."
           if [ "$PRERELEASE" = true ]; then

@@ -31,6 +31,9 @@ COPY --from=planner /recipe.json /recipe.json
 # carries the workspace's own manifests, so cooking the dependencies needs the
 # vendored crate itself (the context allows it since #27; this puts it here).
 COPY vendor/ vendor/
+# inbuxa: no --locked here: cargo-chef rewrites the manifests in its
+# skeleton, its lock file then needs an update, and --locked refuses the
+# build. The build below has it, against the real Cargo.lock.
 RUN RUSTFLAGS="$(cat /flags.txt)" cargo chef cook --target "$(cat /target.txt)" --release --no-default-features --features "sqlite postgres mysql rocks s3 redis azure nats" --recipe-path /recipe.json
 COPY . .
 # inbuxa: the commit being built, for /.well-known/source. The context has no
@@ -38,7 +41,7 @@ COPY . .
 # source document.
 ARG INBUXA_REVISION=""
 ENV INBUXA_REVISION=${INBUXA_REVISION}
-RUN RUSTFLAGS="$(cat /flags.txt)" cargo auditable build --target "$(cat /target.txt)" --release -p inbuxa --no-default-features --features "sqlite postgres mysql rocks s3 redis azure nats"
+RUN RUSTFLAGS="$(cat /flags.txt)" cargo auditable build --target "$(cat /target.txt)" --release --locked -p inbuxa --no-default-features --features "sqlite postgres mysql rocks s3 redis azure nats"
 RUN mv "/build/target/$(cat /target.txt)/release" "/output"
 
 # inbuxa: migrations spec, MG-4: the inbuxa-migrate the server runs, a
