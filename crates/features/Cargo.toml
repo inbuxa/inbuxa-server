@@ -38,5 +38,5 @@ rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem
 time = "0.3"
 
 [dev-dependencies]
-x509-parser = "0.18"
+x509-parser = { version = "0.18", features = ["verify-aws"] }
 tokio = { version = "1.53", features = ["macros", "rt"] }

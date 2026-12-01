@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use calcard::vcard::VCardVersion;
@@ -13,6 +15,9 @@ pub mod requests;
 pub mod responses;
 pub mod schema;
 
+// inbuxa: only the tests crate uses this (it panics on bad input), so it is
+// built only with test_mode and stays out of the server binary.
+#[cfg(feature = "test_mode")]
 pub fn xml_pretty_print(xml_string: &str) -> String {
     // Create a reader
     let mut reader = quick_xml::Reader::from_str(xml_string);
