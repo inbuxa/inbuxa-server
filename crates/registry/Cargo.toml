@@ -12,8 +12,11 @@ hashify = "0.2.9"
 ahash = { version = "0.8" }
 jmap-tools = { version = "0.1" }
 mail-auth = { version = "0.13" }
-tokio = { version = "1.53", features = ["fs"] }
+tokio = { version = "1.53", features = ["fs", "io-util"] }
 lz4_flex = { version = "0.14", features = ["alloc"], default-features = false }
+
+[dev-dependencies]
+tokio = { version = "1.53", features = ["fs", "io-util", "macros", "rt"] }
 
 [features]
 test_mode = []

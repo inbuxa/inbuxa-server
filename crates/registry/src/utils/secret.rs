@@ -167,11 +167,16 @@ impl SecretTextValue {
     }
 }
 
+/// inbuxa: the largest secret file read, far more than any key or certificate
+/// chain needs. Reading stops past it: an endless source such as `/dev/zero`
+/// would otherwise fill memory until the server is killed.
+pub const MAX_SECRET_FILE_SIZE: u64 = 1024 * 1024;
+
 impl SecretKeyFile {
     pub async fn secret(&self) -> Result<String, String> {
         let path = self.file_path.trim();
         if !path.is_empty() {
-            tokio::fs::read_to_string(path)
+            read_secret_file(path, MAX_SECRET_FILE_SIZE)
                 .await
                 .map_err(|err| format!("Failed to read secret from file '{}': {}", path, err))
                 .and_then(|content| {
@@ -186,6 +191,26 @@ impl SecretKeyFile {
             Err("File path cannot be empty".to_string())
         }
     }
+}
+
+/// inbuxa: reads a regular file of at most `max` bytes as UTF-8.
+async fn read_secret_file(path: &str, max: u64) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind};
+    use tokio::io::AsyncReadExt;
+
+    let file = tokio::fs::File::open(path).await?;
+    if !file.metadata().await?.is_file() {
+        return Err(Error::new(ErrorKind::InvalidInput, "not a regular file"));
+    }
+    let mut content = Vec::new();
+    file.take(max + 1).read_to_end(&mut content).await?;
+    if content.len() as u64 > max {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!("larger than {max} bytes"),
+        ));
+    }
+    String::from_utf8(content).map_err(|err| Error::new(ErrorKind::InvalidData, err))
 }
 
 impl SecretKeyEnvironmentVariable {
@@ -204,7 +229,7 @@ impl SecretKeyEnvironmentVariable {
 
 #[cfg(test)]
 mod tests {
-    use super::server_secret_sources;
+    use super::{MAX_SECRET_FILE_SIZE, server_secret_sources};
     use crate::schema::prelude::{
         DnsServer, DnsServerCpanel, ObjectInner, SecretKey, SecretKeyEnvironmentVariable,
         SecretKeyFile, SecretKeyValue,
@@ -240,5 +265,42 @@ mod tests {
             })))
             .is_empty()
         );
+    }
+
+    fn file(path: &std::path::Path) -> SecretKeyFile {
+        SecretKeyFile {
+            file_path: path.to_string_lossy().into_owned(),
+        }
+    }
+
+    #[tokio::test]
+    async fn secret_files_are_bounded() {
+        let dir = std::env::temp_dir().join(format!("inbuxa-secret-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // A real secret reads as before, trailing newline trimmed
+        let ok = dir.join("ok");
+        std::fs::write(&ok, "s3cret\n").unwrap();
+        assert_eq!(file(&ok).secret().await.unwrap(), "s3cret");
+
+        // Exactly the limit is read; one byte more is refused
+        let at = dir.join("at");
+        std::fs::write(&at, vec![b'a'; MAX_SECRET_FILE_SIZE as usize]).unwrap();
+        assert_eq!(
+            file(&at).secret().await.unwrap().len() as u64,
+            MAX_SECRET_FILE_SIZE
+        );
+        let over = dir.join("over");
+        std::fs::write(&over, vec![b'a'; MAX_SECRET_FILE_SIZE as usize + 1]).unwrap();
+        assert!(file(&over).secret().await.is_err());
+
+        // Not a regular file: a directory, and an endless device
+        assert!(file(&dir).secret().await.is_err());
+        let zero = std::path::Path::new("/dev/zero");
+        if zero.exists() {
+            assert!(file(zero).secret().await.is_err());
+        }
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
