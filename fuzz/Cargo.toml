@@ -1,0 +1,102 @@
+# Fuzz targets for the protocol and message parsers (cargo-fuzz, libFuzzer).
+# Its own workspace, and excluded from the main one, so `cargo build` and CI
+# at the repository root never build it. Run from this directory:
+#
+#   cargo +nightly fuzz run -O <target> -- -max_total_time=600
+#
+# -O builds without debug assertions, the way the server ships. Without it,
+# two debug_assert! calls in the vendored parsers stop the run within seconds
+# (mail-parser "Invalid part ID" and sieve "This should not have happened").
+# Release builds take a graceful path at both, so they are not crashes.
+#
+# seed.sh fills a corpus directory from the test resources.
+[package]
+name = "inbuxa-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+smtp-proto = { version = "0.2" }
+mail-parser = { version = "0.11", features = ["full_encoding", "rkyv"] }
+sieve-rs = { version = "0.7", features = ["rkyv"] }
+imap_proto = { path = "../crates/imap-proto" }
+jmap_proto = { path = "../crates/jmap-proto" }
+utils = { path = "../crates/utils" }
+types = { path = "../crates/types" }
+trc = { path = "../crates/trc" }
+
+# The vendored crates, as the main workspace patches them in
+[patch.crates-io]
+sieve-rs = { path = "../vendor/sieve-rs" }
+calcard = { path = "../vendor/calcard" }
+mail-parser = { path = "../vendor/mail-parser" }
+mail-auth = { path = "../vendor/mail-auth" }
+hickory-proto = { path = "../vendor/hickory-dns/hickory-proto" }
+hickory-net = { path = "../vendor/hickory-dns/hickory-net" }
+hickory-resolver = { path = "../vendor/hickory-dns/hickory-resolver" }
+opentelemetry = { path = "../vendor/opentelemetry-rust/opentelemetry" }
+opentelemetry_sdk = { path = "../vendor/opentelemetry-rust/opentelemetry_sdk" }
+opentelemetry-otlp = { path = "../vendor/opentelemetry-rust/opentelemetry-otlp" }
+opentelemetry-proto = { path = "../vendor/opentelemetry-rust/opentelemetry-proto" }
+opentelemetry-http = { path = "../vendor/opentelemetry-rust/opentelemetry-http" }
+opentelemetry-semantic-conventions = { path = "../vendor/opentelemetry-rust/opentelemetry-semantic-conventions" }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "smtp_request"
+path = "fuzz_targets/smtp_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "imap_command"
+path = "fuzz_targets/imap_command.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mime_message"
+path = "fuzz_targets/mime_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sieve_compile"
+path = "fuzz_targets/sieve_compile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jmap_request"
+path = "fuzz_targets/jmap_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "managesieve_command"
+path = "fuzz_targets/managesieve_command.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pop3_command"
+path = "fuzz_targets/pop3_command.rs"
+test = false
+doc = false
+bench = false

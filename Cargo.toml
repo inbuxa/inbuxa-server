@@ -1,7 +1,8 @@
 [workspace]
 resolver = "2"
-# Vendored crates are patched in below, not built as members.
-exclude = ["vendor"]
+# Vendored crates are patched in below, not built as members. fuzz/ is its
+# own cargo-fuzz workspace, built only by `cargo fuzz`.
+exclude = ["vendor", "fuzz"]
 members = [
     "crates/main",
     "crates/types",
