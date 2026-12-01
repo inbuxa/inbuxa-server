@@ -283,10 +283,6 @@ impl OpenIdDirectory {
                 if let Some(cached) = guard.keys.get(kid) {
                     return Ok(vec![cached.clone()]);
                 }
-
-                if guard.last_updated.elapsed() < KEY_REFRESH_INTERVAL {
-                    return Err(OidcError::TokenValidation("Unknown key id".to_string()));
-                }
             } else {
                 let all: Vec<_> = guard.keys.values().cloned().collect();
                 if !all.is_empty() {
@@ -295,21 +291,21 @@ impl OpenIdDirectory {
             }
         }
 
-        let new_keys = fetch_jwks_keys(&self.http, &self.discovery.document.jwks_uri).await?;
-        {
-            let mut guard = self.cache.write().await;
-            guard.keys = new_keys;
-            guard.last_updated = Instant::now();
-        }
+        // inbuxa: an unknown kid, or no keys at all: fetched again at most
+        // once per interval, whether the fetch works or not, and not once
+        // per token while a fetch is under way
+        let fetched = self.fetch_keys().await?;
 
         let guard = self.cache.read().await;
         if let Some(kid) = kid {
             if let Some(cached) = guard.keys.get(kid) {
                 Ok(vec![cached.clone()])
-            } else {
+            } else if fetched {
                 Err(OidcError::TokenValidation(
                     "Unknown key id after refresh".to_string(),
                 ))
+            } else {
+                Err(OidcError::TokenValidation("Unknown key id".to_string()))
             }
         } else {
             let all: Vec<_> = guard.keys.values().cloned().collect();
@@ -323,24 +319,30 @@ impl OpenIdDirectory {
         }
     }
 
-    /// inbuxa: every key, fetched again unless that was tried within
-    /// `KEY_REFRESH_INTERVAL`; None when it was, or the fetch failed (a
-    /// failed fetch also waits out the interval, so tokens can't make the
-    /// server hammer a struggling provider).
-    async fn refresh_keys(&self) -> Option<Vec<Arc<CachedKey>>> {
+    /// inbuxa: fetches the provider's keys into the cache, unless that was
+    /// tried within `KEY_REFRESH_INTERVAL` (false). The attempt is stamped
+    /// before the fetch, so a failed fetch also waits out the interval and
+    /// tokens arriving while one is under way don't start their own: tokens
+    /// can't make the server hammer a struggling provider.
+    async fn fetch_keys(&self) -> Result<bool, OidcError> {
         {
             let mut guard = self.cache.write().await;
             if guard.last_updated.elapsed() < KEY_REFRESH_INTERVAL {
-                return None;
+                return Ok(false);
             }
             guard.last_updated = Instant::now();
         }
-        match fetch_jwks_keys(&self.http, &self.discovery.document.jwks_uri).await {
-            Ok(keys) => {
-                let all = keys.values().cloned().collect();
-                self.cache.write().await.keys = keys;
-                Some(all)
-            }
+        let keys = fetch_jwks_keys(&self.http, &self.discovery.document.jwks_uri).await?;
+        self.cache.write().await.keys = keys;
+        Ok(true)
+    }
+
+    /// inbuxa: every key, fetched again unless that was tried within
+    /// `KEY_REFRESH_INTERVAL`; None when it was, or the fetch failed.
+    async fn refresh_keys(&self) -> Option<Vec<Arc<CachedKey>>> {
+        match self.fetch_keys().await {
+            Ok(true) => Some(self.cache.read().await.keys.values().cloned().collect()),
+            Ok(false) => None,
             Err(err) => {
                 trc::event!(
                     Auth(AuthEvent::Warning),
@@ -1170,6 +1172,67 @@ MC4CAQAwBQYDK2VwBCIEIGJCOx1xrTLtywhRlvhdTe5Sm7UNQlVFXzqomt76r12T
         let mut forged = rotated(json!({}));
         forged.replace_range(forged.len() - 4.., "AAAA");
         assert!(sign_in(&directory, forged).await.is_err());
+        assert_eq!(fetches.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    // inbuxa: tokens with a kid the cache doesn't know, or with no kid and
+    // no keys cached, fetch the provider's keys at most once per interval,
+    // even when the provider fails, and not once each when they arrive
+    // together
+    #[tokio::test]
+    async fn unknown_keys_fetch_the_jwks_once_per_interval() {
+        let fetches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = fetches.clone();
+        let base = provider(move |_| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            (500, "{}".to_string())
+        })
+        .await;
+        let with_kid = |kid: Option<&str>| {
+            let mut header = jsonwebtoken::Header::new(Algorithm::EdDSA);
+            header.kid = kid.map(str::to_string);
+            jsonwebtoken::encode(
+                &header,
+                &json!({"iss": "https://idp.example.org", "email": "x@example.org"}),
+                &jsonwebtoken::EncodingKey::from_ed_pem(TEST_KEY.as_bytes()).unwrap(),
+            )
+            .unwrap()
+        };
+
+        // A random kid each time, one after another and all at once
+        let directory = Arc::new(test_directory_at(&base));
+        directory.cache.write().await.last_updated = Instant::now() - Duration::from_secs(600);
+        for n in 0..3 {
+            assert!(
+                sign_in(&directory, with_kid(Some(&format!("random-{n}"))))
+                    .await
+                    .is_err()
+            );
+        }
+        let mut tasks = Vec::new();
+        for n in 0..10 {
+            let directory = directory.clone();
+            let token = with_kid(Some(&format!("parallel-{n}")));
+            tasks.push(tokio::spawn(async move {
+                sign_in(&directory, token).await.is_err()
+            }));
+        }
+        for task in tasks {
+            assert!(task.await.unwrap());
+        }
+        assert_eq!(fetches.load(std::sync::atomic::Ordering::Relaxed), 1);
+
+        // No kid, and no keys cached
+        fetches.store(0, std::sync::atomic::Ordering::Relaxed);
+        let directory = test_directory_at(&base);
+        {
+            let mut cache = directory.cache.write().await;
+            cache.keys.clear();
+            cache.last_updated = Instant::now() - Duration::from_secs(600);
+        }
+        for _ in 0..3 {
+            assert!(sign_in(&directory, with_kid(None)).await.is_err());
+        }
         assert_eq!(fetches.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
