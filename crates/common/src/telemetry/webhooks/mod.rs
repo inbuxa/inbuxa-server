@@ -15,7 +15,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 use store::write::now;
 use tokio::sync::mpsc;
@@ -26,88 +26,103 @@ use trc::{
 };
 
 pub(crate) fn spawn_webhook_tracer(builder: SubscriberBuilder, settings: WebhookTracer) {
-    let (tx, mut rx) = builder.register();
+    let (tx, rx) = builder.register();
     // inbuxa: failed deliveries come back through a weak sender, so the
     // channel closes when the collector drops this webhook (removed, or
     // replaced after a settings change) and the task ends; upstream held a
     // sender here and the task outlived its subscription
     let tx = tx.downgrade();
-    tokio::spawn(async move {
-        let settings = Arc::new(settings);
-        let mut wakeup_time = LONG_1Y_SLUMBER;
-        let discard_after = settings.discard_after.as_secs();
-        let mut pending_events = Vec::new();
-        let mut next_delivery = Instant::now();
-        let in_flight = Arc::new(AtomicBool::new(false));
-
-        loop {
-            // Wait for the next event or timeout
-            let event_or_timeout = tokio::time::timeout(wakeup_time, rx.recv()).await;
-            let now = now();
-
-            match event_or_timeout {
-                Ok(Some(events)) => {
-                    let mut discard_count = 0;
-                    for event in events {
-                        if now.saturating_sub(event.inner.timestamp) < discard_after {
-                            pending_events.push(event)
-                        } else {
-                            discard_count += 1;
-                        }
-                    }
-
-                    if discard_count > 0 {
-                        trc::event!(
-                            Telemetry(TelemetryEvent::WebhookError),
-                            Details = "Discarded stale events",
-                            Total = discard_count
-                        );
-                    }
-                }
-                Ok(None) => {
-                    // inbuxa: deliver what is pending rather than drop it
-                    if !pending_events.is_empty() {
-                        spawn_webhook_handler(
-                            settings.clone(),
-                            in_flight.clone(),
-                            std::mem::take(&mut pending_events),
-                            tx.clone(),
-                        );
-                    }
-                    break;
-                }
-                Err(_) => (),
-            }
-
-            // Process events
-            let mut next_retry = None;
-            let now = Instant::now();
-            if next_delivery <= now {
-                if !pending_events.is_empty() {
-                    next_delivery = now + settings.throttle;
-                    if !in_flight.load(Ordering::Relaxed) {
-                        spawn_webhook_handler(
-                            settings.clone(),
-                            in_flight.clone(),
-                            std::mem::take(&mut pending_events),
-                            tx.clone(),
-                        );
-                    }
-                }
-            } else if !pending_events.is_empty() {
-                // Retry later
-                let this_retry = next_delivery - now;
-                match next_retry {
-                    Some(next_retry) if this_retry >= next_retry => {}
-                    _ => {
-                        next_retry = Some(this_retry);
-                    }
-                }
-            }
-            wakeup_time = next_retry.unwrap_or(LONG_1Y_SLUMBER);
-        }
-    });
+    tokio::spawn(webhook_loop(rx, tx, Arc::new(settings)));
 }
+
+// inbuxa: the delivery loop, apart from the subscription, so a test can feed it
+async fn webhook_loop(
+    mut rx: mpsc::Receiver<EventBatch>,
+    tx: mpsc::WeakSender<EventBatch>,
+    settings: Arc<WebhookTracer>,
+) {
+    let mut wakeup_time = LONG_1Y_SLUMBER;
+    let discard_after = settings.discard_after.as_secs();
+    let mut pending_events = Vec::new();
+    let mut next_delivery = Instant::now();
+    let in_flight = Arc::new(AtomicBool::new(false));
+
+    loop {
+        // Wait for the next event or timeout
+        let event_or_timeout = tokio::time::timeout(wakeup_time, rx.recv()).await;
+        let now = now();
+
+        match event_or_timeout {
+            Ok(Some(events)) => {
+                let mut discard_count = 0;
+                for event in events {
+                    if now.saturating_sub(event.inner.timestamp) < discard_after {
+                        pending_events.push(event)
+                    } else {
+                        discard_count += 1;
+                    }
+                }
+
+                if discard_count > 0 {
+                    trc::event!(
+                        Telemetry(TelemetryEvent::WebhookError),
+                        Details = "Discarded stale events",
+                        Total = discard_count
+                    );
+                }
+            }
+            Ok(None) => {
+                // inbuxa: deliver what is pending rather than drop it
+                if !pending_events.is_empty() {
+                    spawn_webhook_handler(
+                        settings.clone(),
+                        in_flight.clone(),
+                        std::mem::take(&mut pending_events),
+                        tx.clone(),
+                    );
+                }
+                break;
+            }
+            Err(_) => (),
+        }
+
+        // Process events
+        let mut next_retry = None;
+        let now = Instant::now();
+        if next_delivery <= now {
+            if !pending_events.is_empty() {
+                next_delivery = now + settings.throttle;
+                if !in_flight.load(Ordering::Relaxed) {
+                    spawn_webhook_handler(
+                        settings.clone(),
+                        in_flight.clone(),
+                        std::mem::take(&mut pending_events),
+                        tx.clone(),
+                    );
+                } else {
+                    // inbuxa: a delivery is still running; come back after
+                    // the throttle rather than sleep until the next event,
+                    // which on a quiet server may never come
+                    next_retry = Some(settings.throttle.max(MIN_IN_FLIGHT_RETRY));
+                }
+            }
+        } else if !pending_events.is_empty() {
+            // Retry later
+            let this_retry = next_delivery - now;
+            match next_retry {
+                Some(next_retry) if this_retry >= next_retry => {}
+                _ => {
+                    next_retry = Some(this_retry);
+                }
+            }
+        }
+        wakeup_time = next_retry.unwrap_or(LONG_1Y_SLUMBER);
+    }
+}
+
+// inbuxa: how soon to look again while a delivery is in flight, when the
+// throttle is zero
+const MIN_IN_FLIGHT_RETRY: Duration = Duration::from_millis(100);
 
 #[derive(Serialize)]
 struct EventWrapper {
@@ -120,8 +135,10 @@ fn spawn_webhook_handler(
     events: EventBatch,
     webhook_tx: mpsc::WeakSender<EventBatch>,
 ) {
+    // inbuxa: marked before the task starts, so the loop cannot start a
+    // second delivery in between
+    in_flight.store(true, Ordering::Relaxed);
     tokio::spawn(async move {
-        in_flight.store(true, Ordering::Relaxed);
         let wrapper = EventWrapper {
             events: JsonEventSerializer::new(events).with_id().with_spans(),
         };
@@ -252,36 +269,113 @@ mod tests {
         let url = format!("http://{}/hook", listener.local_addr().unwrap());
         let task = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = Vec::new();
-            let mut chunk = [0u8; 4096];
-            loop {
-                let n = socket.read(&mut chunk).await.unwrap();
-                buf.extend_from_slice(&chunk[..n]);
-                let text = String::from_utf8_lossy(&buf);
-                if let Some(end) = text.find("\r\n\r\n") {
-                    let length = text[..end]
-                        .lines()
-                        .find_map(|l| {
-                            l.to_ascii_lowercase()
-                                .strip_prefix("content-length:")
-                                .map(|v| v.trim().parse::<usize>().unwrap())
-                        })
-                        .unwrap_or(0);
-                    if buf.len() >= end + 4 + length || n == 0 {
-                        break;
-                    }
-                }
-            }
-            socket
-                .write_all(
-                    format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
-                        .as_bytes(),
-                )
-                .await
-                .unwrap();
-            String::from_utf8_lossy(&buf).into_owned()
+            let request = read_request(&mut socket).await;
+            answer(&mut socket, status).await;
+            request
         });
         (url, task)
+    }
+
+    /// Reads one HTTP request, head and body.
+    async fn read_request(socket: &mut tokio::net::TcpStream) -> String {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = socket.read(&mut chunk).await.unwrap();
+            buf.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&buf);
+            if let Some(end) = text.find("\r\n\r\n") {
+                let length = text[..end]
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                if buf.len() >= end + 4 + length || n == 0 {
+                    break;
+                }
+            }
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    async fn answer(socket: &mut tokio::net::TcpStream, status: &str) {
+        socket
+            .write_all(
+                format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+    }
+
+    fn event() -> Arc<Event<EventDetails>> {
+        Arc::new(Event {
+            inner: EventDetails {
+                typ: trc::EventType::Telemetry(TelemetryEvent::WebhookError),
+                timestamp: now(),
+                level: trc::Level::Info,
+                span: None,
+            },
+            keys: vec![],
+        })
+    }
+
+    // inbuxa: an event that arrives while a delivery is still in flight is
+    // sent once that delivery ends, with no further event to wake the loop
+    #[tokio::test]
+    async fn events_held_behind_a_delivery_are_sent_after_it() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
+        let (seen_tx, mut seen_rx) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut slow = true;
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let slow = std::mem::take(&mut slow);
+                let seen_tx = seen_tx.clone();
+                tokio::spawn(async move {
+                    let request = read_request(&mut socket).await;
+                    let _ = seen_tx.send(request);
+                    if slow {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                    }
+                    answer(&mut socket, "200 OK").await;
+                });
+            }
+        });
+
+        let settings = Arc::new(WebhookTracer {
+            url,
+            key: String::new(),
+            timeout: Duration::from_secs(5),
+            throttle: Duration::from_millis(100),
+            discard_after: Duration::from_secs(3600),
+            tls_allow_invalid_certs: false,
+            headers: Default::default(),
+            client: reqwest::Client::new(),
+        });
+        let (tx, rx) = mpsc::channel(16);
+        tokio::spawn(webhook_loop(rx, tx.downgrade(), settings));
+
+        tx.send(vec![event()]).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), seen_rx.recv())
+            .await
+            .expect("first delivery")
+            .unwrap();
+
+        // The first delivery is still waiting on its answer.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        tx.send(vec![event()]).await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), seen_rx.recv())
+                .await
+                .is_ok(),
+            "the event held behind the first delivery was never sent"
+        );
+        drop(tx);
     }
 
     #[tokio::test]
