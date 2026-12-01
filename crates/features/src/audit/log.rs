@@ -54,6 +54,9 @@ pub const MIN_KEEP_FOR_SECS: u64 = 90 * 86_400;
 pub const MAX_QUERY_LIMIT: usize = 500;
 /// Keys cleared per purge batch.
 const PURGE_BATCH: usize = 500;
+/// Time-index keys read per store iteration while answering a query: the
+/// most a query holds in memory at once.
+const QUERY_PAGE: usize = 1_000;
 
 /// Where one entry sits: its node's chain and its place in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -359,6 +362,46 @@ impl Filter {
     }
 }
 
+impl Filter {
+    /// Whether the filter asks about the time range only, which the time
+    /// index answers without loading events.
+    fn is_time_only(&self) -> bool {
+        let Filter {
+            after: _,
+            before: _,
+            actor_id,
+            action,
+            target_kind,
+            target_id,
+            account_id,
+            tenant_id,
+            outcome,
+            remote_ip,
+            text,
+        } = self;
+        actor_id.is_none()
+            && action.is_none()
+            && target_kind.is_none()
+            && target_id.is_none()
+            && account_id.is_none()
+            && tenant_id.is_none()
+            && outcome.is_none()
+            && remote_ip.is_none()
+            && text.is_none()
+    }
+}
+
+/// What answering a query took, for tests.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QueryCost {
+    /// Time-index keys read.
+    pub keys_read: usize,
+    /// Most time-index keys held in memory at once.
+    pub keys_held: usize,
+    /// Events loaded to test against the filter.
+    pub records_loaded: usize,
+}
+
 /// Whether a tenant administrator may see a record: its actor or its
 /// target is in the tenant (AU-9).
 pub fn in_tenant(record: &Record, tenant_id: u32) -> bool {
@@ -558,9 +601,9 @@ pub async fn get_with_hash(
 
 /// Every event matching `filter`, newest first, up to `max`: for exports.
 pub async fn query_all(data: &Store, filter: &Filter, max: usize) -> trc::Result<Vec<EntryId>> {
-    query_inner(data, filter, 0, max, false)
+    query_with_cost(data, filter, 0, max, false)
         .await
-        .map(|(ids, _)| ids)
+        .map(|(ids, _, _)| ids)
 }
 
 /// Events matching `filter`, newest first: the ids from `position`, at most
@@ -572,7 +615,7 @@ pub async fn query(
     limit: usize,
     count_all: bool,
 ) -> trc::Result<(Vec<EntryId>, usize)> {
-    query_inner(
+    query_with_cost(
         data,
         filter,
         position,
@@ -580,62 +623,97 @@ pub async fn query(
         count_all,
     )
     .await
+    .map(|(ids, total, _)| (ids, total))
 }
 
-async fn query_inner(
+/// `query` without the limit's cap, and with what it took: for tests.
+///
+/// The time index is read newest first, `QUERY_PAGE` keys at a time, and
+/// the walk stops once the page of ids is full unless a total is wanted.
+/// Events are loaded only to test them against the filter: a filter on the
+/// time range alone is answered from the index, which holds one key per
+/// event, written and cleared with it, so only the ids returned are loaded.
+#[doc(hidden)]
+pub async fn query_with_cost(
     data: &Store,
     filter: &Filter,
     position: usize,
     limit: usize,
     count_all: bool,
-) -> trc::Result<(Vec<EntryId>, usize)> {
+) -> trc::Result<(Vec<EntryId>, usize, QueryCost)> {
+    let mut cost = QueryCost::default();
     let from = filter.after.unwrap_or(0);
     let to = filter
         .before
         .map_or(u64::MAX, |before| before.saturating_sub(1));
     if from > to {
-        return Ok((Vec::new(), 0));
+        return Ok((Vec::new(), 0, cost));
     }
-
-    // Walk the time index newest first, collecting candidates
-    let mut candidates = Vec::new();
-    data.iterate(
-        IterateParams::new(
-            key(KIND_TIME, &[from, 0, 0]),
-            key(KIND_TIME, &[to, u64::MAX, u64::MAX]),
-        )
-        .descending()
-        .no_values(),
-        |key, _| {
-            if let Some(parts) = parse_key(key, KIND_TIME, 3) {
-                candidates.push(EntryId {
-                    node: parts[1],
-                    seq: parts[2],
-                });
-            }
-            Ok(true)
-        },
-    )
-    .await
-    .caused_by(trc::location!())?;
+    let time_only = filter.is_time_only();
 
     let mut ids = Vec::with_capacity(limit);
     let mut matched = 0;
-    for id in candidates {
-        if !count_all && ids.len() >= limit {
-            break;
-        }
-        let Some(record) = get(data, id).await? else {
-            continue;
-        };
-        if filter.matches(&record) {
-            if matched >= position && ids.len() < limit {
-                ids.push(id);
+    let mut end = Some([to, u64::MAX, u64::MAX]);
+    while let Some(last) = end {
+        let mut page = Vec::with_capacity(QUERY_PAGE);
+        data.iterate(
+            IterateParams::new(key(KIND_TIME, &[from, 0, 0]), key(KIND_TIME, &last))
+                .descending()
+                .no_values(),
+            |key, _| {
+                if let Some(parts) = parse_key(key, KIND_TIME, 3) {
+                    page.push([parts[0], parts[1], parts[2]]);
+                }
+                Ok(page.len() < QUERY_PAGE)
+            },
+        )
+        .await
+        .caused_by(trc::location!())?;
+        cost.keys_read += page.len();
+        cost.keys_held = cost.keys_held.max(page.len());
+
+        // The next page ends just before this one's last key
+        end = page
+            .last()
+            .filter(|_| page.len() == QUERY_PAGE)
+            .and_then(|last| key_before(*last));
+
+        for [_, node, seq] in page {
+            if !count_all && ids.len() >= limit {
+                return Ok((ids, matched, cost));
             }
-            matched += 1;
+            let id = EntryId { node, seq };
+            let in_page = matched >= position && ids.len() < limit;
+            if time_only && !in_page {
+                matched += 1;
+                continue;
+            }
+            cost.records_loaded += 1;
+            let Some(record) = get(data, id).await? else {
+                continue;
+            };
+            if filter.matches(&record) {
+                if in_page {
+                    ids.push(id);
+                }
+                matched += 1;
+            }
         }
     }
-    Ok((ids, matched))
+    Ok((ids, matched, cost))
+}
+
+/// The time-index key just before `key`, if there is one.
+fn key_before([at, node, seq]: [u64; 3]) -> Option<[u64; 3]> {
+    if seq > 0 {
+        Some([at, node, seq - 1])
+    } else if node > 0 {
+        Some([at, node - 1, u64::MAX])
+    } else if at > 0 {
+        Some([at - 1, u64::MAX, u64::MAX])
+    } else {
+        None
+    }
 }
 
 pub async fn settings(data: &Store) -> trc::Result<Settings> {
@@ -870,6 +948,26 @@ pub async fn verify(data: &Store) -> trc::Result<Vec<ChainReport>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_before() {
+        assert_eq!(key_before([5, 3, 9]), Some([5, 3, 8]));
+        assert_eq!(key_before([5, 3, 0]), Some([5, 2, u64::MAX]));
+        assert_eq!(key_before([5, 0, 0]), Some([4, u64::MAX, u64::MAX]));
+        assert_eq!(key_before([0, 0, 0]), None);
+    }
+
+    #[test]
+    fn time_only_filters() {
+        let mut filter = Filter {
+            after: Some(1),
+            before: Some(2),
+            ..Default::default()
+        };
+        assert!(filter.is_time_only());
+        filter.tenant_id = Some(1);
+        assert!(!filter.is_time_only());
+    }
 
     #[test]
     fn keys_read_back() {
