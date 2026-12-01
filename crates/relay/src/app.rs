@@ -350,7 +350,7 @@ struct IpCount {
 
 /// What `ip` is counted as: its /64 for IPv6, and the IPv4 address for an
 /// IPv4-mapped one.
-fn sender(ip: IpAddr) -> IpAddr {
+pub(crate) fn sender(ip: IpAddr) -> IpAddr {
     match ip.to_canonical() {
         IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !u128::from(u64::MAX))),
         v4 => v4,
