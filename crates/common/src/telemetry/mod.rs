@@ -116,7 +116,7 @@ impl Telemetry {
             },
         );
 
-        Collector::union_interests(interests);
+        Collector::add_interests("stderr".to_string(), interests);
         Collector::reload();
     }
 }

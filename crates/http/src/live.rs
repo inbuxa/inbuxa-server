@@ -58,6 +58,10 @@ struct Subscription(String);
 
 impl Drop for Subscription {
     fn drop(&mut self) {
+        // inbuxa: and turns its events off again; before, every event the
+        // stream asked for stayed on (built, then dropped) until the next
+        // settings reload
+        Collector::remove_interests(&self.0);
         Collector::remove_subscriber(std::mem::take(&mut self.0));
     }
 }
@@ -155,7 +159,7 @@ pub fn live_tracing(query: Option<&str>) -> trc::Result<HttpResponse> {
         .with_interests(interests.clone())
         .with_lossy(true)
         .register();
-    Collector::union_interests(interests);
+    Collector::add_interests(id.clone(), interests);
     Collector::reload();
     let subscription = Subscription(id);
 
@@ -267,4 +271,23 @@ pub fn live_metrics(params: &UrlParams<'_>) -> trc::Result<HttpResponse> {
             }
         },
     ))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // inbuxa: R-F9: a live stream that ends turns its events back off
+    #[test]
+    fn ending_a_stream_turns_its_events_off() {
+        let event = *EventType::variants()
+            .iter()
+            .find(|event| !event.is_raw_io() && !event.is_span_start() && !event.is_span_end())
+            .unwrap();
+        assert!(!Collector::has_interest(event));
+        let response = live_tracing(None).unwrap();
+        assert!(Collector::has_interest(event));
+        drop(response);
+        assert!(!Collector::has_interest(event));
+    }
 }

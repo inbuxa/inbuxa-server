@@ -26,6 +26,12 @@ use crate::*;
 pub(crate) type GlobalInterests = AtomicBitset<{ TOTAL_EVENT_COUNT.div_ceil(USIZE_BITS) }>;
 
 pub(crate) static TRACE_INTERESTS: GlobalInterests = GlobalInterests::new();
+/// inbuxa: where the global interests come from: the telemetry settings,
+/// and subscribers added while running (a live tracing stream), by id. The
+/// global set is always their union, so a stream that ends turns its events
+/// back off, and a settings reload leaves a running stream's events on.
+pub(crate) static INTEREST_SOURCES: Mutex<InterestSources> = Mutex::new((None, Vec::new()));
+pub(crate) type InterestSources = (Option<Interests>, Vec<(String, Interests)>);
 pub(crate) type CollectorThread = JoinHandle<()>;
 pub(crate) static ACTIVE_SUBSCRIBERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 pub(crate) static COLLECTOR_UPDATES: Mutex<Vec<Update>> = Mutex::new(Vec::new());
@@ -310,11 +316,32 @@ impl Collector {
             }
         }
 
-        TRACE_INTERESTS.update(interests);
+        let mut sources = INTEREST_SOURCES.lock();
+        sources.0 = Some(interests);
+        Self::apply_interests(&sources);
     }
 
-    pub fn union_interests(interests: Interests) {
-        TRACE_INTERESTS.union(interests);
+    /// Turns on the events a subscriber added while running needs, until
+    /// `remove_interests` with the same id.
+    pub fn add_interests(id: String, interests: Interests) {
+        let mut sources = INTEREST_SOURCES.lock();
+        sources.1.retain(|(source, _)| *source != id);
+        sources.1.push((id, interests));
+        Self::apply_interests(&sources);
+    }
+
+    pub fn remove_interests(id: &str) {
+        let mut sources = INTEREST_SOURCES.lock();
+        sources.1.retain(|(source, _)| source != id);
+        Self::apply_interests(&sources);
+    }
+
+    fn apply_interests(sources: &InterestSources) {
+        let mut interests = sources.0.clone().unwrap_or_default();
+        for (_, extra) in &sources.1 {
+            interests.union(extra);
+        }
+        TRACE_INTERESTS.update(interests);
     }
 
     #[inline(always)]
@@ -376,5 +403,37 @@ impl Default for Collector {
         }
 
         c
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // inbuxa: R-F9: the global interests are the settings' plus each live
+    // subscriber's, whichever changes
+    #[test]
+    fn interests_are_settings_plus_live_subscribers() {
+        let mut plain = EVENT_TYPES
+            .iter()
+            .filter(|event| !event.is_span_start() && !event.is_span_end());
+        let (configured, live) = (*plain.next().unwrap(), *plain.next().unwrap());
+        let set = |event: EventType| {
+            let mut interests = Interests::default();
+            interests.set(event);
+            interests
+        };
+
+        Collector::add_interests("live".into(), set(live));
+        Collector::set_interests(set(configured));
+        assert!(Collector::has_interest(configured) && Collector::has_interest(live));
+
+        // A settings reload keeps the live subscriber's events
+        Collector::set_interests(Interests::default());
+        assert!(!Collector::has_interest(configured) && Collector::has_interest(live));
+
+        // and ending it turns them off
+        Collector::remove_interests("live");
+        assert!(!Collector::has_interest(live) && !Collector::is_enabled());
     }
 }
