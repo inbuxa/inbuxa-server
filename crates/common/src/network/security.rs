@@ -498,8 +498,11 @@ impl Server {
     /// inbuxa: personal-data catalog, D2: removes bans whose period is over.
     /// They already stop blocking when they expire, and go when settings are
     /// next loaded; the daily clean-up makes sure a server that seldom
-    /// reloads doesn't keep them.
+    /// reloads doesn't keep them, neither their records nor the addresses
+    /// held in memory, here and on every other node (#640 R-F173).
     pub async fn purge_expired_blocked_ips(&self) -> trc::Result<()> {
+        self.inner.data.blocked_ips.write().remove_expired();
+
         let now = now() as i64;
         let mut expired = Vec::new();
         for ip in self.registry().list::<BlockedIp>().await? {
@@ -525,6 +528,12 @@ impl Server {
                 Security(trc::SecurityEvent::IpBlockExpired),
                 Details = expired
             );
+            // The other nodes hold the same bans: they rebuild theirs from
+            // the records that are left
+            self.cluster_broadcast(BroadcastEvent::RegistryChange(RegistryChange::Reload(
+                ObjectType::BlockedIp,
+            )))
+            .await;
         }
         Ok(())
     }
@@ -616,6 +625,16 @@ impl BlockedIps {
                 }
             }
         }
+    }
+
+    /// inbuxa: forgets the bans whose period is over; they no longer block,
+    /// but would otherwise stay in memory until a restart
+    pub fn remove_expired(&mut self) {
+        let now = now();
+        self.blocked_ip_addresses.retain(|ip| ip.expires_at > now);
+        self.blocked_ipv6_prefixes.retain(|ip| ip.expires_at > now);
+        self.blocked_ip_networks.retain(|ip| ip.expires_at > now);
+        self.has_blocked_networks = !self.blocked_ip_networks.is_empty();
     }
 
     pub fn is_blocked(&self, ip: IpAddr) -> bool {
