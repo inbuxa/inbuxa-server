@@ -22,8 +22,8 @@ use std::{
     fmt::{self, Formatter},
     sync::Arc,
 };
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio_rustls::{Accept, LazyConfigAcceptor};
+use tokio::io::AsyncWriteExt;
+use tokio_rustls::LazyConfigAcceptor;
 
 pub static TLS13_VERSION: &[&SupportedProtocolVersion] = &[&TLS13];
 pub static TLS12_VERSION: &[&SupportedProtocolVersion] = &[&TLS12];
@@ -181,18 +181,6 @@ impl TcpAcceptor {
 
     pub fn is_tls(&self) -> bool {
         matches!(self, TcpAcceptor::Tls { .. })
-    }
-}
-
-impl<IO> TcpAcceptorResult<IO>
-where
-    IO: AsyncRead + AsyncWrite + Unpin,
-{
-    pub fn unwrap_tls(self) -> Accept<IO> {
-        match self {
-            TcpAcceptorResult::Tls(accept) => accept,
-            _ => panic!("unwrap_tls called on non-TLS acceptor"),
-        }
     }
 }
 

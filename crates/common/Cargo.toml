@@ -60,7 +60,6 @@ decancer = "4.0.0"
 unicode-security = "0.1.2"
 infer = "0.22"
 bincode = { version = "2.0.1", features = ["serde"] }
-hostname = "0.4.2"
 zip = "8.6"
 xxhash-rust = { version = "0.8.18", features = ["xxh3"] }
 psl = "2"

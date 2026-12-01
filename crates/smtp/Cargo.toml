@@ -31,20 +31,16 @@ sieve-rs = { version = "0.7", features = ["rkyv"] }
 ahash = { version = "0.8" }
 rustls = { version = "0.23.43", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
-rustls-webpki = { version = "0.103", default-features = false, features = ["std", "aws-lc-rs"] }
 tokio = { version = "1.53", features = ["full"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
-sha2 = "0.11"
 parking_lot = "0.12"
 blake3 = "1.8"
 rand = "0.10.2"
-x509-parser = { version = "0.18", features = ["verify-aws"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 rkyv = { version = "0.8.18", features = ["little_endian"] }
 compact_str = "0.10.0"
-hashify = { version = "0.2" }
 base64 = "0.23"
 
 [dev-dependencies]

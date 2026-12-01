@@ -100,18 +100,4 @@ impl Msg {
             Msg::Unimplemented => &[],
         }
     }
-
-    pub fn topic(&self) -> &str {
-        match self {
-            #[cfg(feature = "redis")]
-            Msg::Redis(msg) => msg.get_channel_name(),
-            #[cfg(feature = "nats")]
-            Msg::Nats(msg) => msg.subject.as_str(),
-            #[cfg(feature = "zenoh")]
-            Msg::Zenoh(_) => "",
-            #[cfg(feature = "kafka")]
-            Msg::Kafka(_) => "",
-            Msg::Unimplemented => "",
-        }
-    }
 }

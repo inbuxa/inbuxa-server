@@ -1348,7 +1348,6 @@ dependencies = [
  "futures",
  "hashify",
  "hickory-proto",
- "hostname",
  "hyper",
  "idna",
  "imagesize",
@@ -2006,7 +2005,6 @@ name = "dav"
 version = "27.1.0-rc.52"
 dependencies = [
  "calcard",
- "chrono",
  "common",
  "compact_str",
  "dav-proto",
@@ -3548,17 +3546,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hostname"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "617aaa3557aef3810a6369d0a99fac8a080891b68bd9f9812a1eeda0c0730cbd"
-dependencies = [
- "cfg-if",
- "libc",
- "windows-link 0.2.1",
-]
-
-[[package]]
 name = "http"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3934,21 +3921,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4c887fc7d4c297cf3f9436864af9e3dba7f8be9415a6c2a7f392f3b1636298c"
 
 [[package]]
-name = "icu_locale"
-version = "2.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "785f595c61ef57169a467eeed7b4b6936a66f6cacbb116a96ee86da983251bf4"
-dependencies = [
- "icu_collections",
- "icu_locale_core",
- "icu_locale_data",
- "icu_locale_fallback",
- "icu_provider",
- "tinystr",
- "zerovec",
-]
-
-[[package]]
 name = "icu_locale_core"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3961,12 +3933,6 @@ dependencies = [
  "writeable",
  "zerovec",
 ]
-
-[[package]]
-name = "icu_locale_data"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d37d91460e362a5cf58907cd7ce871411775ee6294e49a5cc8e6cec16dfa75ea"
 
 [[package]]
 name = "icu_locale_fallback"
@@ -5305,7 +5271,6 @@ name = "migration"
 version = "27.1.0-rc.52"
 dependencies = [
  "common",
- "email",
  "registry",
  "spam-filter",
  "store",
@@ -7986,7 +7951,6 @@ dependencies = [
  "hmac 0.13.0",
  "http_proto",
  "hyper",
- "icu_locale",
  "jmap",
  "jmap_proto",
  "registry",
@@ -8005,8 +7969,6 @@ dependencies = [
 name = "scim-proto"
 version = "27.1.0-rc.52"
 dependencies = [
- "hashify",
- "serde",
  "serde_json",
 ]
 
@@ -8715,7 +8677,6 @@ dependencies = [
  "compact_str",
  "directory",
  "email",
- "hashify",
  "inbuxa-features",
  "inbuxa-outbound-tls",
  "inbuxa-relay-proto",
@@ -8729,10 +8690,8 @@ dependencies = [
  "rkyv",
  "rustls",
  "rustls-pki-types",
- "rustls-webpki",
  "serde",
  "serde_json",
- "sha2 0.11.1",
  "sieve-rs",
  "smtp-proto",
  "spam-filter",
@@ -8742,7 +8701,6 @@ dependencies = [
  "trc",
  "types",
  "utils",
- "x509-parser",
 ]
 
 [[package]]
@@ -10139,7 +10097,6 @@ dependencies = [
  "inbuxa-outbound-tls",
  "mail-auth",
  "nohash-hasher",
- "privdrop",
  "psl",
  "quick_cache",
  "reqwest 0.13.5",

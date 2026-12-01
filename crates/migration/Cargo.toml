@@ -8,7 +8,6 @@ store = { path = "../store" }
 trc = { path = "../trc" }
 types = { path = "../types" }
 common = { path =  "../common" }
-email = { path =  "../email" }
 spam-filter = { path =  "../spam-filter" }
 registry = { path =  "../registry" }
 tokio = { version = "1.53", features = ["net", "macros"] }
