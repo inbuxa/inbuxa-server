@@ -13,8 +13,11 @@
 # INBUXA_RELAY_JOIN_TOKEN, or the token in the file
 # INBUXA_RELAY_JOIN_TOKEN_FILE names (a mounted secret).
 #
-# Docker Hub images, pulled through Google's mirror, as in Dockerfile.
-FROM mirror.gcr.io/library/rust:1-alpine3.22 AS builder
+# Docker Hub images, pulled through Google's mirror, as in Dockerfile. The
+# builder is pinned by digest, so every release's signed binaries come from
+# the same compiler (Rust 1.100.0, the image 27.1-rc.51 and rc.52 were built
+# with) until this line is changed on purpose.
+FROM mirror.gcr.io/library/rust:1-alpine3.22@sha256:f8ddfd4b265d9a9e7fd7c36821af4a55771aee2ac3894294687a66c709319be9 AS builder
 RUN apk add --no-cache musl-dev build-base cmake perl libcap ca-certificates
 # The crates go into the binary (cargo-auditable), so the image's SBOM lists
 # them: there is nothing else in a scratch image to find
