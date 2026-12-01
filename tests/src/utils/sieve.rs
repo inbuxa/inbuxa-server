@@ -113,6 +113,10 @@ impl SieveConnection {
         self.writer.write_all(b"\r\n").await.unwrap();
     }
 
+    pub async fn send_raw(&mut self, text: &str) {
+        self.writer.write_all(text.as_bytes()).await.unwrap();
+    }
+
     pub async fn send_literal(&mut self, text: &str, literal: &str) {
         self.send(&format!("{}{{{}+}}\r\n{}", text, literal.len(), literal))
             .await;
