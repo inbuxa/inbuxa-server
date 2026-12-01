@@ -279,7 +279,9 @@ impl Spool {
             .values()
             .map(|e| (e, e.state(now) == InboundState::Pending))
             .collect();
-        ids.sort_by_key(|(e, pending)| (!pending, e.meta.received_at, e.meta.id.clone()));
+        // The key borrows the id: sort_by_key works the key out on every
+        // comparison, and a cloned id there was an allocation each time.
+        ids.sort_by_key(|&(e, pending)| (!pending, e.meta.received_at, e.meta.id.as_str()));
         ids.into_iter().map(|(e, _)| e.meta.id.clone()).collect()
     }
 
@@ -577,6 +579,22 @@ mod tests {
         assert_eq!(spool.get(&id, 100).unwrap().state, InboundState::Held);
         assert_eq!(fs::read_dir(&d).unwrap().count(), 2);
         fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn ids_order_pending_then_arrival_then_id() {
+        let d = dir("order");
+        let mut spool = Spool::open(&d).unwrap();
+        for (id, at, wait) in [
+            ("c", 5, false),
+            ("b", 5, false),
+            ("d", 1, false),
+            ("e", 9, true),
+        ] {
+            spool.insert(meta(id, at), 10, wait);
+        }
+        assert_eq!(spool.ids(30), vec!["e", "d", "b", "c"]);
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[tokio::test]
