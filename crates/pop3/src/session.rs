@@ -31,6 +31,7 @@ impl SessionManager for Pop3SessionManager {
     ) -> impl std::future::Future<Output = ()> + Send {
         async move {
             let mut session = Session {
+                raw_input: Default::default(),
                 server: self.inner.build_server(),
                 instance: session.instance,
                 receiver: Parser::default(),
@@ -139,6 +140,7 @@ impl<T: SessionStream> Session<T> {
 
     pub async fn into_tls(self) -> Result<Session<TlsStream<T>>, ()> {
         Ok(Session {
+            raw_input: Default::default(),
             stream: self
                 .instance
                 .tls_accept(self.stream, self.session_id)

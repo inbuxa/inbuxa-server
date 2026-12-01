@@ -9,7 +9,7 @@
 //! standard output, journald, webhooks, trace history, OpenTelemetry,
 //! alerts and live tracing all get the same masked event.
 
-use crate::{Key, Value};
+use crate::{EventType, Key, Value};
 
 /// What a credential is replaced with.
 pub const REDACTED: &str = "[redacted]";
@@ -138,6 +138,298 @@ fn redact_value(key: Key, value: &mut Value) {
 pub fn redact_keys(keys: &mut [(Key, Value)]) {
     for (key, value) in keys.iter_mut() {
         redact_value(*key, value);
+    }
+}
+
+/// The line protocols whose raw input [`RawInputMask`] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RawProtocol {
+    Smtp,
+    Imap,
+    Pop3,
+    ManageSieve,
+}
+
+impl RawProtocol {
+    fn of(event: EventType) -> Option<Self> {
+        match event {
+            EventType::Smtp(_) => Some(Self::Smtp),
+            EventType::Imap(_) => Some(Self::Imap),
+            EventType::Pop3(_) => Some(Self::Pop3),
+            EventType::ManageSieve(_) => Some(Self::ManageSieve),
+            _ => None,
+        }
+    }
+
+    /// At the end of word `index` of a command line: what follows.
+    fn decide(self, index: u8, word: &[u8]) -> Decision {
+        let is = |name: &str| word.eq_ignore_ascii_case(name.as_bytes());
+        match (self, index) {
+            // AUTH <mechanism> [initial response]
+            (Self::Smtp, 0) if is("AUTH") => Decision::MaskAfter(1, true),
+            // PASS <password>, AUTH <mechanism> [initial response],
+            // APOP <user> <digest>
+            (Self::Pop3, 0) if is("PASS") => Decision::MaskAfter(0, false),
+            (Self::Pop3, 0) if is("AUTH") => Decision::MaskAfter(1, true),
+            (Self::Pop3, 0) if is("APOP") => Decision::MaskAfter(1, false),
+            // <tag> LOGIN <user> <password>,
+            // <tag> AUTHENTICATE <mechanism> [initial response]
+            (Self::Imap, 0) => Decision::Next,
+            (Self::Imap, 1) if is("LOGIN") => Decision::MaskAfter(1, false),
+            (Self::Imap, 1) if is("AUTHENTICATE") => Decision::MaskAfter(2, true),
+            // AUTHENTICATE "<mechanism>" [initial response]
+            (Self::ManageSieve, 0) if is("AUTHENTICATE") => Decision::MaskAfter(1, true),
+            _ => Decision::Plain,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Decision {
+    /// Not known yet: read the next word
+    Next,
+    /// Nothing to mask on this line
+    Plain,
+    /// Mask everything after word n; whether SASL responses follow
+    MaskAfter(u8, bool),
+}
+
+const WORD_LEN: usize = 12;
+
+#[derive(Debug, Default, Clone, Copy)]
+enum Line {
+    #[default]
+    Start,
+    /// A command line's first words: `index` is the current word
+    Words {
+        index: u8,
+        in_word: bool,
+        word: [u8; WORD_LEN],
+        len: u8,
+        mask_after: Option<u8>,
+    },
+    /// The rest of a line with nothing to mask
+    Plain,
+    /// Masked to the end of the line; `literal` is the `{n}` (or `{n+}`)
+    /// it ends in so far, whose bytes follow the line and are masked too
+    Masked { literal: Literal },
+    /// A masked command's literal: the next n bytes, whatever they are
+    InLiteral(u64),
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+enum Literal {
+    #[default]
+    None,
+    Open(u64),
+    Closed(u64),
+}
+
+/// inbuxa: keeps credentials out of a line protocol's raw input events:
+/// `AUTH` (SMTP, POP3), `PASS` and `APOP` (POP3), `LOGIN` and
+/// `AUTHENTICATE` (IMAP, ManageSieve) keep their command and mechanism and
+/// lose the rest, literals included, and while the session waits for SASL
+/// responses whole lines are masked. Masked text becomes `[redacted]`.
+/// One per session: a command can arrive over several reads.
+#[derive(Debug, Default)]
+pub struct RawInputMask {
+    line: Line,
+    /// The client is sending SASL responses
+    sasl: bool,
+    /// The last input went by unseen (nobody listened): where it left off
+    /// isn't known, so the first line is masked
+    unsynced: bool,
+}
+
+/// Collects a chunk with its masked runs replaced, allocating only when
+/// something is masked.
+struct Masker<'x> {
+    bytes: &'x [u8],
+    out: Option<Vec<u8>>,
+    copied: usize,
+    in_run: bool,
+}
+
+impl<'x> Masker<'x> {
+    fn mask(&mut self, pos: usize) {
+        if !self.in_run {
+            let out = self
+                .out
+                .get_or_insert_with(|| Vec::with_capacity(self.bytes.len()));
+            out.extend_from_slice(&self.bytes[self.copied..pos]);
+            out.extend_from_slice(REDACTED.as_bytes());
+            self.in_run = true;
+        }
+    }
+
+    fn keep(&mut self, pos: usize) {
+        if self.in_run {
+            self.in_run = false;
+            self.copied = pos;
+        }
+    }
+
+    fn finish(mut self) -> std::borrow::Cow<'x, [u8]> {
+        match self.out.take() {
+            None => std::borrow::Cow::Borrowed(self.bytes),
+            Some(mut out) => {
+                if !self.in_run {
+                    out.extend_from_slice(&self.bytes[self.copied..]);
+                }
+                std::borrow::Cow::Owned(out)
+            }
+        }
+    }
+}
+
+impl RawInputMask {
+    /// What a raw input event shows of `bytes`, none when nobody listens
+    /// for `event`. `in_sasl`: the session waits for SASL responses.
+    pub fn contents(&mut self, event: EventType, bytes: &[u8], in_sasl: bool) -> Option<Value> {
+        match RawProtocol::of(event) {
+            Some(protocol) if crate::Collector::has_interest(event) => Some(
+                Value::from_maybe_string(&self.mask(protocol, bytes, in_sasl)),
+            ),
+            _ => {
+                self.unsynced = true;
+                None
+            }
+        }
+    }
+
+    /// `bytes` with their credentials masked.
+    pub fn mask<'x>(
+        &mut self,
+        protocol: RawProtocol,
+        bytes: &'x [u8],
+        in_sasl: bool,
+    ) -> std::borrow::Cow<'x, [u8]> {
+        if std::mem::take(&mut self.unsynced) {
+            self.line = Line::Masked {
+                literal: Literal::None,
+            };
+            self.sasl = in_sasl;
+        } else if matches!(self.line, Line::Start) {
+            self.sasl = in_sasl;
+        } else {
+            self.sasl |= in_sasl;
+        }
+
+        let mut masker = Masker {
+            bytes,
+            out: None,
+            copied: 0,
+            in_run: false,
+        };
+        for (pos, &byte) in bytes.iter().enumerate() {
+            if matches!(self.line, Line::Start) && byte != b'\n' {
+                self.line = if self.sasl {
+                    Line::Masked {
+                        literal: Literal::None,
+                    }
+                } else {
+                    Line::Words {
+                        index: 0,
+                        in_word: false,
+                        word: [0; WORD_LEN],
+                        len: 0,
+                        mask_after: None,
+                    }
+                };
+            }
+            match &mut self.line {
+                Line::Start => masker.keep(pos),
+                Line::Plain => {
+                    masker.keep(pos);
+                    if byte == b'\n' {
+                        self.line = Line::Start;
+                    }
+                }
+                Line::InLiteral(remaining) => {
+                    masker.mask(pos);
+                    *remaining -= 1;
+                    if *remaining == 0 {
+                        self.line = Line::Masked {
+                            literal: Literal::None,
+                        };
+                    }
+                }
+                Line::Masked { literal } => {
+                    if matches!(byte, b'\r' | b'\n') {
+                        masker.keep(pos);
+                    } else {
+                        masker.mask(pos);
+                    }
+                    *literal = match (byte, *literal) {
+                        (b'{', _) => Literal::Open(0),
+                        (b'0'..=b'9', Literal::Open(n)) => {
+                            Literal::Open(n.saturating_mul(10).saturating_add((byte - b'0') as u64))
+                        }
+                        (b'+', Literal::Open(n)) => Literal::Open(n),
+                        (b'}', Literal::Open(n)) => Literal::Closed(n),
+                        (b'\r' | b'\n', literal) => literal,
+                        _ => Literal::None,
+                    };
+                    if byte == b'\n' {
+                        self.line = match *literal {
+                            Literal::Closed(n) if n > 0 => Line::InLiteral(n),
+                            _ => Line::Start,
+                        };
+                    }
+                }
+                Line::Words {
+                    index,
+                    in_word,
+                    word,
+                    len,
+                    mask_after,
+                } => {
+                    masker.keep(pos);
+                    let is_space = matches!(byte, b' ' | b'\t' | b'\r' | b'\n');
+                    if !is_space {
+                        if !*in_word {
+                            *in_word = true;
+                            *len = 0;
+                        }
+                        if (*len as usize) < WORD_LEN {
+                            word[*len as usize] = byte;
+                        }
+                        *len = len.saturating_add(1);
+                    } else if *in_word {
+                        // A word ends
+                        *in_word = false;
+                        let next = if *mask_after == Some(*index) {
+                            Decision::MaskAfter(*index, false)
+                        } else if mask_after.is_some() {
+                            Decision::Next
+                        } else if (*len as usize) <= WORD_LEN {
+                            protocol.decide(*index, &word[..*len as usize])
+                        } else {
+                            Decision::Plain
+                        };
+                        match next {
+                            Decision::MaskAfter(after, sasl) if after == *index => {
+                                self.sasl |= sasl;
+                                self.line = Line::Masked {
+                                    literal: Literal::None,
+                                };
+                            }
+                            Decision::MaskAfter(after, sasl) => {
+                                self.sasl |= sasl;
+                                *mask_after = Some(after);
+                                *index += 1;
+                            }
+                            Decision::Next => *index += 1,
+                            Decision::Plain => self.line = Line::Plain,
+                        }
+                    }
+                    if byte == b'\n' {
+                        self.line = Line::Start;
+                    }
+                }
+            }
+        }
+        masker.finish()
     }
 }
 
@@ -278,5 +570,239 @@ pub(crate) mod tests {
         for name in ["host", "content-type", "codec", "state", "filter"] {
             assert!(!is_secret_name(name), "{name}");
         }
+    }
+
+    /// Feeds a session's reads through one mask: `(bytes, in_sasl)`
+    fn masked(protocol: RawProtocol, reads: &[(&str, bool)]) -> String {
+        let mut mask = RawInputMask::default();
+        reads
+            .iter()
+            .map(|(bytes, in_sasl)| {
+                String::from_utf8(mask.mask(protocol, bytes.as_bytes(), *in_sasl).into_owned())
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    fn assert_raw(protocol: RawProtocol, reads: &[(&str, bool)], expected: &str, secrets: &[&str]) {
+        let got = masked(protocol, reads);
+        for secret in secrets {
+            assert!(!got.contains(secret), "{secret} in {got:?}");
+        }
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn raw_smtp_auth_is_masked() {
+        use RawProtocol::Smtp;
+        // Initial response, the rest of the session as it is
+        assert_raw(
+            Smtp,
+            &[
+                ("EHLO x\r\nAUTH PLAIN AGpvaG4Ac2VjcmV0\r\n", false),
+                ("MAIL FROM:<a@b>\r\n", false),
+            ],
+            "EHLO x\r\nAUTH PLAIN [redacted]\r\n|MAIL FROM:<a@b>\r\n",
+            &["AGpvaG4Ac2VjcmV0"],
+        );
+        // AUTH LOGIN: the 334 continuations, one read each
+        assert_raw(
+            Smtp,
+            &[
+                ("auth login\r\n", false),
+                ("am9obg==\r\n", true),
+                ("c2VjcmV0\r\n", true),
+                ("QUIT\r\n", false),
+            ],
+            "auth login\r\n|[redacted]\r\n|[redacted]\r\n|QUIT\r\n",
+            &["am9obg==", "c2VjcmV0"],
+        );
+        // Sent without waiting for the 334, in the same read
+        assert_raw(
+            Smtp,
+            &[("AUTH LOGIN\r\nam9obg==\r\nc2VjcmV0\r\n", false)],
+            "AUTH LOGIN\r\n[redacted]\r\n[redacted]\r\n",
+            &["am9obg==", "c2VjcmV0"],
+        );
+        // A line split over reads, anywhere
+        assert_raw(
+            Smtp,
+            &[
+                ("AU", false),
+                ("TH PLA", false),
+                ("IN AGpvaG4A", false),
+                ("c2VjcmV0\r\n", false),
+                ("NOOP\r\n", false),
+            ],
+            "AU|TH PLA|IN [redacted]|[redacted]\r\n|NOOP\r\n",
+            &["AGpvaG4A", "c2VjcmV0"],
+        );
+        // Nothing to mask: nothing allocated
+        let mut mask = RawInputMask::default();
+        assert!(matches!(
+            mask.mask(Smtp, b"MAIL FROM:<auth@example.org>\r\n", false),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn raw_imap_sign_in_is_masked() {
+        use RawProtocol::Imap;
+        assert_raw(
+            Imap,
+            &[(
+                "a1 LOGIN john \"s3cret pass\"\r\na2 SELECT INBOX\r\n",
+                false,
+            )],
+            "a1 LOGIN [redacted]\r\na2 SELECT INBOX\r\n",
+            &["s3cret"],
+        );
+        // Literals, synchronizing and not, with line breaks inside
+        assert_raw(
+            Imap,
+            &[
+                ("a1 login {4}\r\n", false),
+                ("john {8}\r\n", false),
+                ("se\r\ncret\r\n", false),
+                ("a2 NOOP\r\n", false),
+            ],
+            "a1 login [redacted]\r\n|[redacted]\r\n|[redacted]\r\n|a2 NOOP\r\n",
+            &["john", "se\r\ncret"],
+        );
+        assert_raw(
+            Imap,
+            &[("a1 LOGIN {4+}\r\njohn {6+}\r\nsecret\r\na2 NOOP\r\n", false)],
+            "a1 LOGIN [redacted]\r\n[redacted]\r\n[redacted]\r\na2 NOOP\r\n",
+            &["john", "secret"],
+        );
+        // AUTHENTICATE with an initial response, and with continuations
+        assert_raw(
+            Imap,
+            &[
+                ("a1 AUTHENTICATE PLAIN AGpvaG4Ac2VjcmV0\r\n", false),
+                ("a2 NOOP\r\n", false),
+            ],
+            "a1 AUTHENTICATE PLAIN [redacted]\r\n|a2 NOOP\r\n",
+            &["AGpvaG4Ac2VjcmV0"],
+        );
+        assert_raw(
+            Imap,
+            &[
+                ("a1 AUTHENTICATE PLAIN\r\n", false),
+                ("AGpvaG4Ac2VjcmV0\r\n", true),
+                ("a2 NOOP\r\n", false),
+            ],
+            "a1 AUTHENTICATE PLAIN\r\n|[redacted]\r\n|a2 NOOP\r\n",
+            &["AGpvaG4Ac2VjcmV0"],
+        );
+        // Other commands are left alone, literals included
+        assert_raw(
+            Imap,
+            &[("a3 APPEND INBOX {5}\r\n", false), ("hello\r\n", false)],
+            "a3 APPEND INBOX {5}\r\n|hello\r\n",
+            &[],
+        );
+    }
+
+    #[test]
+    fn raw_pop3_sign_in_is_masked() {
+        use RawProtocol::Pop3;
+        assert_raw(
+            Pop3,
+            &[
+                ("USER john\r\n", false),
+                ("PASS secret words\r\n", false),
+                ("STAT\r\n", false),
+            ],
+            "USER john\r\n|PASS [redacted]\r\n|STAT\r\n",
+            &["secret"],
+        );
+        assert_raw(
+            Pop3,
+            &[("APOP john c4c9334bac560ecc979e58001b3e22fb\r\n", false)],
+            "APOP john [redacted]\r\n",
+            &["c4c9334bac560ecc979e58001b3e22fb"],
+        );
+        assert_raw(
+            Pop3,
+            &[
+                ("AUTH PLAIN\r\n", false),
+                ("AGpvaG4Ac2VjcmV0\r\n", true),
+                ("LIST\r\n", false),
+            ],
+            "AUTH PLAIN\r\n|[redacted]\r\n|LIST\r\n",
+            &["AGpvaG4Ac2VjcmV0"],
+        );
+        assert_raw(
+            Pop3,
+            &[("AUTH PLAIN AGpvaG4Ac2VjcmV0\r\n", false)],
+            "AUTH PLAIN [redacted]\r\n",
+            &["AGpvaG4Ac2VjcmV0"],
+        );
+    }
+
+    #[test]
+    fn raw_managesieve_sign_in_is_masked() {
+        use RawProtocol::ManageSieve;
+        assert_raw(
+            ManageSieve,
+            &[
+                ("AUTHENTICATE \"PLAIN\" \"AGpvaG4Ac2VjcmV0\"\r\n", false),
+                ("LISTSCRIPTS\r\n", false),
+            ],
+            "AUTHENTICATE \"PLAIN\" [redacted]\r\n|LISTSCRIPTS\r\n",
+            &["AGpvaG4Ac2VjcmV0"],
+        );
+        assert_raw(
+            ManageSieve,
+            &[
+                (
+                    "Authenticate \"PLAIN\" {16+}\r\nAGpvaG4Ac2VjcmV0\r\n",
+                    false,
+                ),
+                ("CAPABILITY\r\n", false),
+            ],
+            "Authenticate \"PLAIN\" [redacted]\r\n[redacted]\r\n|CAPABILITY\r\n",
+            &["AGpvaG4Ac2VjcmV0"],
+        );
+        assert_raw(
+            ManageSieve,
+            &[
+                ("AUTHENTICATE \"PLAIN\"\r\n", false),
+                ("{16+}\r\nAGpvaG4Ac2VjcmV0\r\n", true),
+                ("LOGOUT\r\n", false),
+            ],
+            "AUTHENTICATE \"PLAIN\"\r\n|[redacted]\r\n[redacted]\r\n|LOGOUT\r\n",
+            &["AGpvaG4Ac2VjcmV0"],
+        );
+    }
+
+    // Whatever follows an AUTH command in the same read may be a SASL
+    // response sent without waiting: it is masked too
+    #[test]
+    fn raw_input_after_auth_in_the_same_read_is_masked() {
+        assert_raw(
+            RawProtocol::Smtp,
+            &[
+                ("AUTH PLAIN AGpvaG4Ac2VjcmV0\r\nNOOP\r\n", false),
+                ("NOOP\r\n", false),
+            ],
+            "AUTH PLAIN [redacted]\r\n[redacted]\r\n|NOOP\r\n",
+            &["AGpvaG4Ac2VjcmV0"],
+        );
+    }
+
+    // Raw input that went by unseen (nobody listened): the first line seen
+    // after it may be the rest of a credential, so it is masked
+    #[test]
+    fn raw_input_after_an_unseen_read_starts_masked() {
+        let mut mask = RawInputMask::default();
+        mask.unsynced = true;
+        assert_eq!(
+            mask.mask(RawProtocol::Smtp, b"c2VjcmV0\r\nNOOP\r\n", false)
+                .as_ref(),
+            b"[redacted]\r\nNOOP\r\n"
+        );
     }
 }

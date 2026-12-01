@@ -25,6 +25,7 @@ impl SessionManager for ManageSieveSessionManager {
             // Create session
             let server = self.inner.build_server();
             let mut session = Session {
+                raw_input: Default::default(),
                 // inbuxa: the full request size only applies after sign-in
                 receiver: Receiver::with_max_request_size(
                     server
@@ -154,6 +155,7 @@ impl<T: SessionStream> Session<T> {
         .with_start_state(receiver::State::Command { is_uid: false });
 
         Ok(Session {
+            raw_input: Default::default(),
             stream: self
                 .instance
                 .tls_accept(self.stream, self.session_id)
