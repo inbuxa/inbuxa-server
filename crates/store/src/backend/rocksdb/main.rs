@@ -19,6 +19,8 @@ use tokio::sync::oneshot;
 const MIN_WRITE_BUFFER_SIZE: usize = 4 * 1024 * 1024;
 const MAX_WRITE_BUFFER_SIZE: usize = 64 * 1024 * 1024;
 const MIN_DB_WRITE_BUFFER_SIZE: usize = 32 * 1024 * 1024;
+// inbuxa: R-F181: memtable history kept per column family (see memtable_history_size)
+const MEMTABLE_HISTORY_SIZE: usize = 4 * 1024 * 1024;
 const BLOOM_BITS_PER_KEY: f64 = 10.0;
 const SCAN_BLOCK_SIZE: usize = 16 * 1024;
 const CHURN_TARGET_FILE_SIZE: u64 = 16 * 1024 * 1024;
@@ -222,12 +224,17 @@ pub fn numeric_value_merge(
 // (4 x 32 MB = 128 MB per column family). Those flushed memtables are only
 // freed once the history is over target, and a WriteBufferManager flush does
 // not free them, so they are not held to db_write_buffer_size. Under steady
-// load that added hundreds of MB of resident memory. One write buffer of
-// history still covers a transaction that spans a memtable switch; our
-// transactions last milliseconds, and a commit that does outrun the history
-// gets TryAgain, which `write` already retries.
+// load that added hundreds of MB of resident memory.
+//
+// The history is 4 MB, not one write buffer. The write buffer manager
+// flushes many column families while their memtables are nearly empty, and
+// each flushed memtable still holds a 1 MB arena block, so a 32 MB target
+// kept ~32 of them per column family (~930 MB over 29 column families,
+// reached slowly). 4 MB keeps several recent memtables per column family and
+// caps the total near 116 MB. Our transactions last milliseconds; a commit
+// that does outrun the history gets TryAgain, which `write` already retries.
 fn memtable_history_size(write_buffer_size: usize) -> i64 {
-    write_buffer_size as i64
+    write_buffer_size.min(MEMTABLE_HISTORY_SIZE) as i64
 }
 
 fn cf_options(profile: CfProfile, cache: &Cache, write_buffer_size: usize) -> Options {
@@ -330,8 +337,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // inbuxa: R-F181: every column family the store uses keeps one write
-    // buffer of memtable history, not the 4 x write_buffer_size that
+    // inbuxa: R-F181: every column family the store uses keeps 4 MB of
+    // memtable history, not the 4 x write_buffer_size that
     // OptimisticTransactionDB would pick on its own.
     #[tokio::test]
     async fn memtable_history_is_capped_per_column_family() {
@@ -378,10 +385,11 @@ mod tests {
                     .parse::<i64>()
                     .unwrap()
             };
-            // The default 128 MB buffer gives 32 MB write buffers.
+            // The default 128 MB buffer gives 32 MB write buffers; the
+            // history stays at 4 MB.
             assert_eq!(
                 value("max_write_buffer_size_to_maintain"),
-                32 * 1024 * 1024,
+                4 * 1024 * 1024,
                 "column family {name} (write_buffer_size {})",
                 value("write_buffer_size")
             );
