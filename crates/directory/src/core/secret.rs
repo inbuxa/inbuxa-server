@@ -31,6 +31,12 @@ use totp_rs::Totp;
 /// bytes (the `passwordMaxLength` ceiling), so none is locked out.
 pub const MAX_SECRET_LEN: usize = 1024;
 
+/// inbuxa: what an error says about a stored secret it can't read. Never the
+/// value itself: errors are logged, and the value is a password hash, a
+/// TOTP seed, or a plaintext password from a directory that stores them
+/// that way and happens to start with `$` or `{`.
+const UNREADABLE_HASH: &str = "Unrecognized password hash format";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecretVerificationResult {
     Valid,
@@ -51,7 +57,7 @@ pub async fn verify_mfa_secret_hash(
                     .map_err(|err| {
                         trc::AuthEvent::Error
                             .reason(err)
-                            .details(totp_uri.to_string())
+                            .details("Invalid TOTP URI")
                     })?
                     .check_current(totp_token)
                     .is_some();
@@ -145,7 +151,7 @@ async fn verify_hash_prefix(hashed_secret: &str, secret: &[u8]) -> trc::Result<b
 
                 Ok(result.is_ok())
             }
-            Err(err) => Err(trc::AuthEvent::Error.reason(err).details(hashed_secret)),
+            Err(err) => Err(trc::AuthEvent::Error.reason(err).details(UNREADABLE_HASH)),
         })
         .await?
     } else if hashed_secret.starts_with("$2") {
@@ -164,9 +170,7 @@ async fn verify_hash_prefix(hashed_secret: &str, secret: &[u8]) -> trc::Result<b
         // MD5 based hash
         verify_crypt(|s, h| md5_crypt::verify(s, h), hashed_secret, secret).await
     } else {
-        Err(trc::AuthEvent::Error
-            .into_err()
-            .details(hashed_secret.to_string()))
+        Err(trc::AuthEvent::Error.into_err().details(UNREADABLE_HASH))
     }
 }
 
@@ -270,12 +274,10 @@ pub async fn verify_secret_hash(hashed_secret: &str, secret: &[u8]) -> trc::Resu
                 "PLAIN" | "CLEAR" => Ok(hashed_secret.as_bytes() == secret),
                 _ => Err(trc::AuthEvent::Error
                     .ctx(trc::Key::Reason, "Unsupported algorithm")
-                    .details(hashed_secret.to_string())),
+                    .details(UNREADABLE_HASH)),
             }
         } else {
-            Err(trc::AuthEvent::Error
-                .into_err()
-                .details(hashed_secret.to_string()))
+            Err(trc::AuthEvent::Error.into_err().details(UNREADABLE_HASH))
         }
     } else if !hashed_secret.is_empty() {
         Ok(hashed_secret.as_bytes() == secret)
@@ -472,6 +474,29 @@ fn b64_decode_loose(s: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // inbuxa: a stored secret that can't be read is never copied into the
+    // error, which is logged
+    #[tokio::test]
+    async fn unreadable_secrets_are_not_logged() {
+        for stored in [
+            "$Leaked-plaintext-1",
+            "$argon2id$not-a-phc-string-Leaked",
+            "{LeakedScheme}hash-body-Leaked",
+            "{no-closing-brace-Leaked",
+        ] {
+            let err = verify_secret_hash(stored, b"attempt").await.unwrap_err();
+            let logged = format!("{err:?} {err}");
+            assert!(!logged.contains("Leaked"), "{stored}: {logged}");
+        }
+
+        let totp_uri = "otpauth://totp/a@example.org?secret=not-base32-Leaked";
+        let err = verify_mfa_secret_hash(Some(totp_uri), Some("123456"), "pw", "pw")
+            .await
+            .unwrap_err();
+        let logged = format!("{err:?} {err}");
+        assert!(!logged.contains("Leaked"), "{logged}");
+    }
 
     fn b64(bytes: &[u8]) -> String {
         String::from_utf8(Base64Encoder::new().encode(bytes).unwrap()).unwrap()
