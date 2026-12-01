@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 use aes_gcm::{Aes128Gcm, Key, Nonce, aead::Aead};
 use hkdf::Hkdf;
@@ -66,7 +68,12 @@ pub fn ece_encrypt(
     let client_public_key = PublicKey::from_sec1_bytes(p256dh).map_err(|e| e.to_string())?;
     let shared_secret = server_secret.diffie_hellman(&client_public_key);
 
-    let ikm_info = generate_info(p256dh, server_public_key_bytes.as_bytes());
+    // inbuxa: the info block holds the uncompressed key (RFC 8291). A client
+    // may send the 33-byte compressed form, which didn't fit and panicked.
+    let ikm_info = generate_info(
+        client_public_key.to_encoded_point(false).as_bytes(),
+        server_public_key_bytes.as_bytes(),
+    );
     let ikm = hkdf_sha256(
         client_auth_secret,
         &shared_secret.raw_secret_bytes()[..],
@@ -221,6 +228,23 @@ mod tests {
         ece_encrypt(p256dh.as_bytes(), &[0u8; 16], &vec![b'a'; plaintext_len])
             .expect("encryption failed")
             .len()
+    }
+
+    #[test]
+    fn compressed_client_key_is_accepted() {
+        let secret = EphemeralSecret::random(&mut OsRng);
+        let public = secret.public_key();
+        let compressed = public.to_encoded_point(true);
+        assert_eq!(compressed.as_bytes().len(), 33);
+        let sealed = ece_encrypt(compressed.as_bytes(), &[0u8; 16], b"hello").unwrap();
+        // The same size as for the uncompressed key
+        let uncompressed = public.to_encoded_point(false);
+        assert_eq!(
+            sealed.len(),
+            ece_encrypt(uncompressed.as_bytes(), &[0u8; 16], b"hello")
+                .unwrap()
+                .len()
+        );
     }
 
     #[test]
