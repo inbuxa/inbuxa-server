@@ -21,7 +21,7 @@ use common::scripts::IsMixedCharset;
 use common::scripts::functions::unicode::CharUtils;
 use hyper::{Uri, header::LOCATION};
 use nlp::tokenizers::types::TokenType;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::{borrow::Cow, future::Future, time::Duration};
 
@@ -35,6 +35,19 @@ const MAX_REDIRECT_LOOKUPS: usize = 10;
 // the sender picks, and every distinct non-ASCII host used to cause one, so
 // a message listing a million of them made up to two million queries.
 const MAX_HOMOGRAPH_LOOKUPS: usize = 10;
+
+// inbuxa: the most distinct link domains (by registrable domain) one
+// message can have looked up as local or trusted, and as URL redirectors.
+// A trust lookup is a lookup-store probe and, for a name the server hasn't
+// seen, up to two registry reads; they ran one after the other for every
+// distinct domain, so a message listing 100,000 link domains made that many
+// reads inside the DATA reply. 50 is the default DNSBL domain limit. A
+// message with more domains has the rest treated as not trusted and not
+// redirectors; their DNSBL checks stay within the DNSBL limits.
+const MAX_LINK_DOMAIN_LOOKUPS: usize = 50;
+
+// inbuxa: how many of those trust lookups run at once
+const LINK_DOMAIN_LOOKUP_CONCURRENCY: usize = 8;
 
 // inbuxa: the ASCII names whose existence the homograph check looks up for
 // one message: each only once, and no more than MAX_HOMOGRAPH_LOOKUPS
@@ -54,6 +67,78 @@ impl HomographLookups {
             .ok()?
             .to_string();
         (cured != fqdn && self.names.insert(cured.clone())).then_some(cured)
+    }
+}
+
+// inbuxa: the distinct registrable domains of a message's links to look up,
+// those of explicit links first, MAX_LINK_DOMAIN_LOOKUPS at most
+fn link_domains<'x>(urls: &'x HashSet<ElementLocation<UrlParts<'static>>>) -> Vec<&'x str> {
+    let mut domains = Vec::new();
+    let mut seen = HashSet::new();
+    for explicit in [true, false] {
+        for url in urls {
+            if domains.len() >= MAX_LINK_DOMAIN_LOOKUPS {
+                return domains;
+            }
+            if url.element.is_explicit_link() == explicit
+                && let Some(url_parsed) = &url.element.url_parsed
+            {
+                let host_sld = url_parsed.host.sld_or_default();
+                if seen.insert(host_sld) {
+                    domains.push(host_sld);
+                }
+            }
+        }
+    }
+    domains
+}
+
+// inbuxa: the domains that are local or trusted, a few looked up at a time
+async fn trusted_link_domains<'x, F, Fut>(domains: &[&'x str], is_trusted: F) -> HashSet<&'x str>
+where
+    F: Fn(&'x str) -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let mut trusted = HashSet::new();
+    for chunk in domains.chunks(LINK_DOMAIN_LOOKUP_CONCURRENCY) {
+        let answers =
+            futures::future::join_all(chunk.iter().map(|domain| is_trusted(domain))).await;
+        trusted.extend(
+            chunk
+                .iter()
+                .zip(answers)
+                .filter_map(|(domain, trusted)| trusted.then_some(*domain)),
+        );
+    }
+    trusted
+}
+
+// inbuxa: whether a link domain is a URL redirector, asked once per domain
+// (upstream asked once per URL) and only for the domains link_domains picked
+struct RedirectorLookups<'x> {
+    answers: HashMap<&'x str, Option<bool>>,
+}
+
+impl<'x> RedirectorLookups<'x> {
+    fn new(domains: &[&'x str]) -> Self {
+        Self {
+            answers: domains.iter().map(|domain| (*domain, None)).collect(),
+        }
+    }
+
+    // The answer for a domain without asking: known already, or no for a
+    // domain that isn't to be looked up. None when it should be asked.
+    fn known(&self, domain: &str) -> Option<bool> {
+        match self.answers.get(domain) {
+            Some(answer) => *answer,
+            None => Some(false),
+        }
+    }
+
+    fn insert(&mut self, domain: &str, answer: bool) {
+        if let Some(known) = self.answers.get_mut(domain) {
+            *known = Some(answer);
+        }
     }
 }
 
@@ -199,20 +284,19 @@ impl SpamFilterAnalyzeUrl for Server {
             let mut redirected_urls = HashSet::new();
             let mut trusted_domains: HashSet<String> = HashSet::new();
             let mut redirect_lookups = 0;
+            let span_id = ctx.input.span_id;
 
-            {
-                let mut checked_domains: HashSet<&str> = HashSet::new();
-                for url in &urls {
-                    if let Some(url_parsed) = &url.element.url_parsed {
-                        let host_sld = url_parsed.host.sld_or_default();
-                        if checked_domains.insert(host_sld)
-                            && is_trusted_domain(self, host_sld, ctx.input.span_id).await
-                        {
-                            trusted_domains.insert(host_sld.into());
-                        }
-                    }
-                }
-            }
+            // inbuxa: no more than MAX_LINK_DOMAIN_LOOKUPS domains, each once
+            let lookup_domains = link_domains(&urls);
+            trusted_domains.extend(
+                trusted_link_domains(&lookup_domains, |domain| {
+                    is_trusted_domain(self, domain, span_id)
+                })
+                .await
+                .into_iter()
+                .map(String::from),
+            );
+            let mut redirectors = RedirectorLookups::new(&lookup_domains);
 
             for url in &urls {
                 for ch in url.element.url.chars() {
@@ -248,7 +332,14 @@ impl SpamFilterAnalyzeUrl for Server {
                 if let Some(ip) = url_parsed.host.ip {
                     // Check IP DNSBL
                     check_dnsbl(self, ctx, &IpResolver::new(ip), Element::Ip, url.location).await;
-                } else if is_url_redirector(self, host_sld, ctx.input.span_id).await {
+                } else if match redirectors.known(host_sld) {
+                    Some(answer) => answer,
+                    None => {
+                        let answer = is_url_redirector(self, host_sld, span_id).await;
+                        redirectors.insert(host_sld, answer);
+                        answer
+                    }
+                } {
                     // Check for redirectors
                     ctx.result.add_tag("REDIRECTOR_URL");
 
@@ -624,5 +715,104 @@ mod tests {
             names.len()
         );
         assert_eq!(names[0], "example0.com");
+    }
+
+    fn link_set(
+        urls: impl IntoIterator<Item = String>,
+    ) -> HashSet<ElementLocation<UrlParts<'static>>> {
+        urls.into_iter()
+            .map(|url| ElementLocation::new(UrlParts::new(url), Location::BodyText))
+            .collect()
+    }
+
+    // inbuxa: #640 R-F21, however many link domains a message has, at most
+    // MAX_LINK_DOMAIN_LOOKUPS of them are looked up as trusted and as
+    // redirectors
+    #[tokio::test]
+    async fn link_domain_lookups_are_capped() {
+        let urls = link_set((0..20_000).map(|i| format!("http://d{}.com/{i}", i / 2)));
+        let domains = link_domains(&urls);
+        assert_eq!(domains.len(), MAX_LINK_DOMAIN_LOOKUPS);
+
+        let trust_lookups = std::sync::atomic::AtomicUsize::new(0);
+        trusted_link_domains(&domains, |_| {
+            trust_lookups.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            async { false }
+        })
+        .await;
+
+        let mut redirectors = RedirectorLookups::new(&domains);
+        let mut redirector_lookups = 0;
+        for url in &urls {
+            let host_sld = url
+                .element
+                .url_parsed
+                .as_ref()
+                .unwrap()
+                .host
+                .sld_or_default();
+            if redirectors.known(host_sld).is_none() {
+                redirector_lookups += 1;
+                redirectors.insert(host_sld, false);
+            }
+        }
+
+        let trust_lookups = trust_lookups.into_inner();
+        println!(
+            "10,000 link domains: {trust_lookups} trust and {redirector_lookups} redirector lookups"
+        );
+        assert_eq!(trust_lookups, MAX_LINK_DOMAIN_LOOKUPS);
+        assert_eq!(redirector_lookups, MAX_LINK_DOMAIN_LOOKUPS);
+    }
+
+    // inbuxa: a message with a few links has every domain looked up, as
+    // before, each once however many links name it
+    #[tokio::test]
+    async fn few_link_domains_are_all_looked_up() {
+        let urls = link_set(
+            [
+                "https://shop.example.com/a",
+                "https://www.example.com/b",
+                "https://bit.ly/x",
+                "https://bit.ly/y",
+                "https://local.test/",
+            ]
+            .map(String::from),
+        );
+        let mut domains = link_domains(&urls);
+        domains.sort_unstable();
+        assert_eq!(domains, ["bit.ly", "example.com", "local.test"]);
+
+        let trusted =
+            trusted_link_domains(&domains, |domain| async move { domain == "local.test" }).await;
+        assert_eq!(trusted, HashSet::from(["local.test"]));
+
+        let mut redirectors = RedirectorLookups::new(&domains);
+        let mut lookups = 0;
+        let mut found = Vec::new();
+        for url in &urls {
+            let host_sld = url
+                .element
+                .url_parsed
+                .as_ref()
+                .unwrap()
+                .host
+                .sld_or_default();
+            let is_redirector = match redirectors.known(host_sld) {
+                Some(answer) => answer,
+                None => {
+                    lookups += 1;
+                    let answer = host_sld == "bit.ly";
+                    redirectors.insert(host_sld, answer);
+                    answer
+                }
+            };
+            if is_redirector {
+                found.push(url.element.url.as_str());
+            }
+        }
+        found.sort_unstable();
+        assert_eq!(found, ["https://bit.ly/x", "https://bit.ly/y"]);
+        assert_eq!(lookups, 3);
     }
 }

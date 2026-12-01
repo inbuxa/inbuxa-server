@@ -818,6 +818,45 @@ async fn antispam() {
         assert!(tokens <= 100_000, "{tokens} tokens");
         assert!(html_tokens <= (1 << 20) / 3, "{html_tokens} HTML tokens");
     }
+
+    // inbuxa: #640 R-F21, every distinct link domain used to be looked up as
+    // a local or trusted domain, one after the other: a registry read for
+    // each name the server hadn't seen, which also lands in the negative
+    // domain cache. A message now has at most 50 looked up.
+    if filter_test
+        .as_ref()
+        .is_none_or(|s| s.eq_ignore_ascii_case("url"))
+    {
+        println!("===== url (many domains) =====");
+        const DOMAINS: usize = 10_000;
+        let html = (0..DOMAINS)
+            .map(|i| format!("<a href=\"https://many{i}.com/\">{i}</a>\r\n"))
+            .collect::<String>();
+        let message = format!(
+            "From: a@example.org\r\nTo: b@example.org\r\nSubject: links\r\nContent-Type: text/html\r\n\r\n{html}"
+        );
+        let parsed_message = MessageParser::new().parse(&message).unwrap();
+        let session = test.new_mta_session();
+        let spam_input = session.build_spam_input(&parsed_message, &[], None, None, None, None);
+        let mut spam_ctx = test.server.spam_filter_init(spam_input);
+        let started = Instant::now();
+        test.server.spam_filter_analyze_url(&mut spam_ctx).await;
+        let elapsed = started.elapsed();
+        let looked_up = (0..DOMAINS)
+            .filter(|i| {
+                test.server
+                    .inner
+                    .cache
+                    .domain_names_negative
+                    .get(format!("many{i}.com").as_str())
+                    .is_some()
+            })
+            .count();
+        println!("{DOMAINS} link domains: {looked_up} looked up in {elapsed:?}");
+        assert_eq!(spam_ctx.output.urls.len(), DOMAINS);
+        assert!(looked_up > 0, "no link domain was looked up");
+        assert!(looked_up <= 50, "{looked_up} link domains looked up");
+    }
 }
 
 async fn classifier_features(server: &Server, contents: String) {
