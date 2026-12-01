@@ -15,7 +15,7 @@ use crate::utils::{
 };
 use registry::schema::{
     prelude::{ObjectType, Property},
-    structs::{CustomRoles, Expression, MtaStageAuth, Role, UserRoles},
+    structs::{CustomRoles, Expression, Jmap, MtaStageAuth, Role, UserRoles},
 };
 use registry::types::map::Map;
 use serde_json::{Value, json};
@@ -1006,6 +1006,65 @@ pub async fn hold(test: &mut TestServer) {
         Some(1),
         "{response}"
     );
+
+    // Previews with ids null: fine for a few, refused past maxObjectsInGet
+    let (_, response) = call(
+        &admin,
+        "inbuxa:HeldMessage/get",
+        json!({"ids": null, "properties": ["id", "preview"]}),
+    )
+    .await;
+    assert!(
+        response["list"][0]["preview"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("4242 4242"),
+        "{response}"
+    );
+    let store = test.server.store();
+    let mut extra = inbuxa_features::mailflow::held::all(store)
+        .await
+        .unwrap()
+        .pop()
+        .expect("held");
+    extra.queue_id = extra.queue_id.wrapping_add(1_000_000);
+    inbuxa_features::mailflow::held::create(store, &extra)
+        .await
+        .unwrap();
+    admin
+        .registry_update_setting(
+            Jmap {
+                get_max_results: 1,
+                ..Default::default()
+            },
+            &[Property::GetMaxResults],
+        )
+        .await;
+    admin.reload_settings().await;
+    let (method, response) = call(
+        &admin,
+        "inbuxa:HeldMessage/get",
+        json!({"ids": null, "properties": ["id", "preview"]}),
+    )
+    .await;
+    assert_eq!(
+        (method.as_str(), response["type"].as_str()),
+        ("error", Some("requestTooLarge")),
+        "{response}"
+    );
+    let (_, response) = call(&admin, "inbuxa:HeldMessage/get", json!({"ids": null})).await;
+    assert_eq!(
+        response["list"].as_array().map(|l| l.len()),
+        Some(2),
+        "the list without previews is not capped: {response}"
+    );
+    admin
+        .registry_update_setting(Jmap::default(), &[Property::GetMaxResults])
+        .await;
+    admin.reload_settings().await;
+    inbuxa_features::mailflow::held::delete(store, extra.queue_id)
+        .await
+        .unwrap();
 
     // Rejected: a reason is required; the sender gets the note
     let (_, response) = call(

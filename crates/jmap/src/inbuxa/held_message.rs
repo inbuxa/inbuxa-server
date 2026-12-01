@@ -87,6 +87,10 @@ async fn preview(server: &Server, queue_id: u64) -> trc::Result<Option<String>> 
     };
     let mut out = String::new();
     for part in parsed.text_bodies() {
+        // Past the limit the rest is cut anyway
+        if out.len() >= PREVIEW_LIMIT {
+            break;
+        }
         match &part.body {
             PartType::Text(text) => out.push_str(text),
             PartType::Html(html) => out.push_str(&mail_parser::decoders::html::html_to_text(html)),
@@ -172,7 +176,15 @@ pub async fn get(
         list: Vec::new(),
         not_found,
     };
+    let with_preview = properties.contains(&P::Preview);
     let all = held::all(server.store()).await?;
+    // A preview reads and parses the whole message, so asking for every held
+    // message's preview is held to maxObjectsInGet, as named ids are
+    if ids.is_none() && with_preview && all.len() > server.core.jmap.get_max_objects {
+        return Err(trc::JmapEvent::RequestTooLarge
+            .into_err()
+            .details("Too many held messages to preview at once; name the ones to read in ids."));
+    }
     let wanted: Vec<&Held> = match &ids {
         None => all.iter().collect(),
         Some(ids) => {
@@ -186,7 +198,6 @@ pub async fn get(
             found
         }
     };
-    let with_preview = properties.contains(&P::Preview);
     for record in wanted {
         let text = if with_preview {
             let text = preview(server, record.queue_id).await?;
