@@ -2,13 +2,15 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use super::{
     ServerInstance, SessionStream, TcpAcceptor, TcpAcceptorResult,
     acme::resolver::{IsTlsAlpnChallenge, build_acme_static_resolver},
 };
-use crate::{Inner, Server};
+use crate::{Inner, Server, config::server::tls::certificate_for_name};
 use rustls::{
     SupportedProtocolVersion,
     server::{ClientHello, ResolvesServerCert},
@@ -47,14 +49,8 @@ impl Server {
     pub fn resolve_certificate(&self, name: &str) -> Option<Arc<CertifiedKey>> {
         let certs = self.inner.data.tls_certificates.load();
 
-        certs
-            .get(name)
-            .or_else(|| {
-                // Try with a wildcard certificate
-                name.split_once('.')
-                    .and_then(|(_, domain)| certs.get(domain))
-            })
-            .cloned()
+        // inbuxa: one lookup shared with the TLS resolver below
+        certificate_for_name(&certs, name).cloned()
     }
 }
 
@@ -65,20 +61,13 @@ impl CertificateResolver {
         name.map_or_else(
             || certs.get("*"),
             |name| {
-                certs
-                    .get(name)
-                    .or_else(|| {
-                        // Try with a wildcard certificate
-                        name.split_once('.')
-                            .and_then(|(_, domain)| certs.get(domain))
-                    })
-                    .or_else(|| {
-                        trc::event!(
-                            Tls(trc::TlsEvent::CertificateNotFound),
-                            Hostname = name.to_string(),
-                        );
-                        certs.get("*")
-                    })
+                certificate_for_name(&certs, name).or_else(|| {
+                    trc::event!(
+                        Tls(trc::TlsEvent::CertificateNotFound),
+                        Hostname = name.to_string(),
+                    );
+                    certs.get("*")
+                })
             },
         )
         .or_else(|| match certs.len().cmp(&1) {
