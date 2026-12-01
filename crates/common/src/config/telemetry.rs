@@ -423,7 +423,7 @@ impl Tracers {
                 };
 
                 // Parse disabled events
-                apply_events(events, events_policy, |event_type| {
+                let named_withheld = apply_events(events, events_policy, |event_type| {
                     if exclude_event != Some(event_type) {
                         let event_level = custom_levels
                             .get(&event_type)
@@ -435,6 +435,9 @@ impl Tracers {
                         }
                     }
                 });
+                if named_withheld {
+                    bp.build_warning(id, WITHHELD_WARNING);
+                }
 
                 if !tracer.interests.is_empty() {
                     tracers.push(tracer);
@@ -506,12 +509,15 @@ impl Tracers {
                 let named = (hook.events_policy == EventPolicy::Include)
                     .then(|| hook.events.iter().copied().collect::<AHashSet<_>>())
                     .unwrap_or_default();
-                apply_events(hook.events, hook.events_policy, |event_type| {
+                let named_withheld = apply_events(hook.events, hook.events_policy, |event_type| {
                     if webhook_wants(event_type, level, &custom_levels, &named) {
                         tracer.interests.set(event_type);
                         global_interests.set(event_type);
                     }
                 });
+                if named_withheld {
+                    bp.build_warning(id, WITHHELD_WARNING);
+                }
 
                 if !tracer.interests.is_empty() {
                     tracers.push(tracer);
@@ -536,7 +542,7 @@ impl Tracers {
                         .get(event_type)
                         .copied()
                         .unwrap_or(event_type.level());
-                    if level.is_contained(event_level) {
+                    if level.is_contained(event_level) && !event_type.is_withheld() {
                         interests.set(event_type.to_id() as usize);
                         global_interests.set(event_type.to_id() as usize);
                     }
@@ -564,6 +570,7 @@ impl Tracers {
                         .copied()
                         .unwrap_or(event_type.level());
                     if !event_type.is_raw_io()
+                        && !event_type.is_withheld()
                         && (Level::Info.is_contained(event_level)
                             || event_type.is_span_start()
                             || event_type.is_span_end()
@@ -830,7 +837,8 @@ fn webhook_wants(
     custom_levels: &AHashMap<EventType, Level>,
     named: &AHashSet<EventType>,
 ) -> bool {
-    if event_type == EventType::Telemetry(TelemetryEvent::WebhookError) {
+    if event_type == EventType::Telemetry(TelemetryEvent::WebhookError) || event_type.is_withheld()
+    {
         return false;
     }
     if named.contains(&event_type) {
@@ -865,16 +873,25 @@ fn parse_stdout_level(value: &str) -> Option<Level> {
     }
 }
 
+/// inbuxa: never with an event no output may receive (the HTTP bodies,
+/// `EventType::is_withheld`), not even one an include list names; returns
+/// whether it named one, for a warning.
+#[must_use]
 fn apply_events(
     event_types: impl IntoIterator<Item = EventType>,
     policy: EventPolicy,
     mut apply_fn: impl FnMut(EventType),
-) {
+) -> bool {
     let mut exclude_events = AHashSet::new();
+    let mut named_withheld = false;
 
     for event_type in event_types {
         if policy == EventPolicy::Include {
-            apply_fn(event_type);
+            if event_type.is_withheld() {
+                named_withheld = true;
+            } else {
+                apply_fn(event_type);
+            }
         } else {
             exclude_events.insert(event_type);
         }
@@ -882,12 +899,18 @@ fn apply_events(
 
     if policy != EventPolicy::Include {
         for event_type in EventType::variants() {
-            if !exclude_events.contains(event_type) {
+            if !exclude_events.contains(event_type) && !event_type.is_withheld() {
                 apply_fn(*event_type);
             }
         }
     }
+
+    named_withheld
 }
+
+/// inbuxa: the warning for settings that name an event no output receives
+const WITHHELD_WARNING: &str = "http.request-body and http.response-body are never sent to any \
+     output: they carry passwords and tokens";
 
 fn apply_metrics(
     event_types: impl IntoIterator<Item = MetricType>,
@@ -1134,6 +1157,46 @@ mod tests {
         assert!(!wants(raw, Level::Trace, &[]));
         // Named in an include list, whatever the level
         assert!(wants(raw, Level::Info, &[raw]));
+    }
+
+    // inbuxa: the HTTP bodies carry passwords and tokens: no tracer or webhook gets
+    // them, named in an include list or at trace level
+    #[test]
+    fn http_bodies_reach_no_output() {
+        let bodies = [
+            EventType::Http(trc::HttpEvent::RequestBody),
+            EventType::Http(trc::HttpEvent::ResponseBody),
+        ];
+        for body in bodies {
+            assert!(!wants(body, Level::Trace, &[]), "{body:?}");
+            assert!(!wants(body, Level::Trace, &bodies), "{body:?}");
+            let custom = [(body, Level::Error)]
+                .into_iter()
+                .collect::<AHashMap<_, _>>();
+            assert!(!webhook_wants(
+                body,
+                Level::Trace,
+                &custom,
+                &AHashSet::new()
+            ));
+        }
+
+        // A tracer's events, as either policy builds them
+        let url = EventType::Http(trc::HttpEvent::RequestUrl);
+        let mut named = Vec::new();
+        assert!(apply_events(
+            [bodies[0], bodies[1], url],
+            EventPolicy::Include,
+            |event| named.push(event)
+        ));
+        assert_eq!(named, [url]);
+        let mut all = Vec::new();
+        assert!(!apply_events([], EventPolicy::Exclude, |event| all.push(event)));
+        assert!(all.contains(&url));
+        assert!(
+            !all.iter().any(|event| bodies.contains(event)),
+            "at any level"
+        );
     }
 
     #[test]

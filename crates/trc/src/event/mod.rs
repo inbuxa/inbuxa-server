@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 pub mod conv;
@@ -266,6 +268,19 @@ impl EventType {
                 | EventType::Pop3(Pop3Event::ConnectionEnd)
                 | EventType::Http(HttpEvent::ConnectionEnd)
                 | EventType::Delivery(DeliveryEvent::AttemptEnd)
+        )
+    }
+
+    /// inbuxa: events no output ever receives, whatever its level or event
+    /// list: the HTTP request and response bodies carry every request header
+    /// (`Authorization` included), sign-in passwords, OAuth codes, tokens and
+    /// client secrets. The collector never turns them on, so they aren't even
+    /// built.
+    #[inline(always)]
+    pub fn is_withheld(&self) -> bool {
+        matches!(
+            self,
+            EventType::Http(HttpEvent::RequestBody | HttpEvent::ResponseBody)
         )
     }
 
