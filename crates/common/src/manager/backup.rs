@@ -11,7 +11,7 @@ use ahash::AHashSet;
 use lz4_flex::frame::FrameEncoder;
 use std::{
     io::{BufWriter, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::{self, SyncSender},
 };
 use store::{
@@ -61,8 +61,14 @@ enum Sink {
 type Upload = tokio::task::JoinHandle<Result<u64, String>>;
 
 /// inbuxa: K-C11: an export in S3 ends with this, written last, naming its
-/// files: an export without one didn't finish.
+/// files: an export without one didn't finish. An export to a directory
+/// ends with it too (#640 R-F171).
 pub const S3_EXPORT_MANIFEST: &str = "export.json";
+
+/// inbuxa: #640 R-F171: written first in a directory export and removed once
+/// its manifest is written, so an export that was cut short is told from
+/// one made by an earlier release, which has neither.
+pub const EXPORT_UNFINISHED: &str = "export.unfinished";
 
 impl Core {
     pub async fn backup(&self, mut params: BackupParams) {
@@ -81,6 +87,13 @@ impl Core {
         } else if !params.dest.is_dir() {
             eprintln!("Backup destination {:?} is not a directory.", params.dest);
             std::process::exit(1);
+        }
+
+        // inbuxa: #640 R-F171: a directory export is unfinished until its
+        // manifest is written, last; one left from an earlier export there
+        // must not vouch for this one
+        if let Sink::Dir(dir) = &sink {
+            start_dir_export(dir);
         }
 
         let mut sync_handles = Vec::new();
@@ -122,10 +135,14 @@ impl Core {
         families.sort_by_key(|f| (*f == Family::Blob, *f as u8));
 
         let mut uploads: Vec<(String, u8, Upload)> = Vec::new();
+        let mut written: Vec<(String, u8)> = Vec::new();
         for subspace in families.into_iter().flat_map(|f| f.subspaces()).copied() {
             let name = format!("subspace_{}", store::subspace_name(subspace));
             let (writer, upload) = match &sink {
-                Sink::Dir(dir) => (Output::File(dir.join(&name)), None),
+                Sink::Dir(dir) => {
+                    written.push((name.clone(), subspace));
+                    (Output::File(dir.join(&name)), None)
+                }
                 Sink::S3(transfer) => {
                     println!("Exporting database to {}/{name}.", transfer.location());
                     let (writer, upload) = transfer.writer(&name);
@@ -146,6 +163,10 @@ impl Core {
 
         for handle in sync_handles {
             handle.join().expect("Failed to join thread");
+        }
+
+        if let Sink::Dir(dir) = &sink {
+            finish_dir_export(dir, &written, schema_version, families_given);
         }
 
         // inbuxa: K-C11: the uploads, then the manifest that says the
@@ -317,6 +338,79 @@ impl Core {
             }),
             handle,
         )
+    }
+}
+
+/// inbuxa: #640 R-F171: drops the manifest of an earlier export in the
+/// directory and marks this one unfinished.
+fn start_dir_export(dir: &Path) {
+    match std::fs::remove_file(dir.join(S3_EXPORT_MANIFEST)) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => failed(&format!(
+            "Export failed: can't remove the earlier {S3_EXPORT_MANIFEST}: {err}"
+        )),
+    }
+    std::fs::write(
+        dir.join(EXPORT_UNFINISHED),
+        format!(
+            "An export is being written here. It is finished once {S3_EXPORT_MANIFEST} is \
+             written and this file is gone.\n"
+        ),
+    )
+    .failed("Failed to mark the export unfinished");
+    sync_dir(dir);
+}
+
+/// inbuxa: #640 R-F171: once every file is written and on disk, the
+/// manifest, as an export to S3 has, which the import checks the files
+/// against; then the export is no longer unfinished.
+fn finish_dir_export(dir: &Path, written: &[(String, u8)], schema_version: u32, partial: bool) {
+    let mut files = Vec::with_capacity(written.len());
+    let mut bytes = 0u64;
+    for (name, subspace) in written {
+        let path = dir.join(name);
+        let file = std::fs::File::open(&path).failed("Failed to open an export file");
+        file.sync_all()
+            .failed("Failed to write an export file to disk");
+        let size = file
+            .metadata()
+            .failed("Failed to read an export file's size")
+            .len();
+        bytes += size;
+        files.push(serde_json::json!({"name": name, "subspace": subspace, "bytes": size}));
+    }
+    let manifest = serde_json::json!({
+        "format": 1,
+        "version": types::brand_version!(),
+        "schemaVersion": schema_version,
+        "createdAt": store::write::now(),
+        "partial": partial,
+        "files": files,
+    });
+    let temp = dir.join(format!("{S3_EXPORT_MANIFEST}.tmp"));
+    {
+        let mut file = std::fs::File::create(&temp).failed("Failed to write the export manifest");
+        file.write_all(&serde_json::to_vec_pretty(&manifest).unwrap_or_default())
+            .failed("Failed to write the export manifest");
+        file.sync_all()
+            .failed("Failed to write the export manifest to disk");
+    }
+    std::fs::rename(&temp, dir.join(S3_EXPORT_MANIFEST))
+        .failed("Failed to write the export manifest");
+    std::fs::remove_file(dir.join(EXPORT_UNFINISHED)).failed("Failed to mark the export finished");
+    sync_dir(dir);
+    println!(
+        "Exported {} files, {bytes} bytes compressed, to {}.",
+        written.len(),
+        dir.display()
+    );
+}
+
+/// The directory's entries on disk, where the platform can do that
+fn sync_dir(dir: &Path) {
+    if let Ok(dir) = std::fs::File::open(dir) {
+        let _ = dir.sync_all();
     }
 }
 

@@ -278,6 +278,22 @@ pub async fn test(test: &TestServer) {
         .backup(BackupParams::new(temp_dir.path.clone()))
         .await;
 
+    // inbuxa: #640 R-F171: a finished export says so; the import checks its
+    // files against the manifest
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(temp_dir.path.join("export.json")).expect("no export.json"),
+    )
+    .unwrap();
+    for file in manifest["files"].as_array().unwrap() {
+        let name = file["name"].as_str().unwrap();
+        assert_eq!(
+            std::fs::metadata(temp_dir.path.join(name)).unwrap().len(),
+            file["bytes"].as_u64().unwrap(),
+            "{name}"
+        );
+    }
+    assert!(!temp_dir.path.join("export.unfinished").exists());
+
     // inbuxa: K-C11: a record in the fork's subspace, which every start
     // writes (here whichever one the test server wrote first)
     let mut startup_key = None;
