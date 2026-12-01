@@ -39,9 +39,11 @@ Every changed file carries the AGPL 5(a) notice in its header.
   `Context::scanned_bytes`. A test stops scanning once the run is over the
   limit, and the run fails with `CPULimitReached` as it does for too many
   instructions (`deleteheader` then deletes nothing). The `scan_limit_tests`
-  in `context.rs` cover it; they run from this directory with `cargo test
-  --offline --target-dir ../../target/sieve-rs-tests scan_limit` (the crate's
-  `test_suite` and `parse_rfc` need upstream's `tests/`, which isn't kept).
+  in `context.rs` cover it; CI runs them with the crate's other tests
+  (`tools/ci/unit-tests.sh`), and they run from this directory with `cargo
+  test --offline --target-dir ../../target/sieve-rs-tests scan_limit` (the
+  crate's `test_suite` and `parse_rfc` need upstream's `tests/`, which isn't
+  kept).
 - `src/runtime/actions/action_vacation.rs`, `action_notify.rs`: vacation
   and notify stay silent for mail with `Auto-Submitted` other than `no`
   (RFC 3834). Upstream looked for the header as `HeaderName::Other`, but

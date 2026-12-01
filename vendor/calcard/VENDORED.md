@@ -12,7 +12,8 @@ JSCalendar and JSContact samples) and `.github/`, which the server never
 builds, and `Cargo.lock`, `Cargo.toml.orig`, `.cargo_vcs_info.json` and
 `.cargo-ok`. The crate's own tests that read `resources/` (`expand_rrule`, `parse_ical`, `parse_vcard`,
 `convert_jscalendar`, `convert_jscontact` and `remove_component_ids`) can't
-run here; the crate's other tests run from this directory with:
+run here; the crate's other tests run in CI (`tools/ci/unit-tests.sh`), and
+from this directory with:
 
     cargo test --offline --target-dir ../../target/calcard-tests -- \
       --skip expand_rrule --skip parse_ical --skip parse_vcard \

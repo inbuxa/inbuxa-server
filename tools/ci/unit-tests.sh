@@ -7,6 +7,9 @@
 # separately, see tests/). Each binary runs from its own package directory
 # with CARGO_MANIFEST_DIR set, as `cargo test` would run it.
 #
+# Then the tests the workspace build can't make (#640 R-F174): those of the
+# vendored crates with changes of ours, and those behind an optional feature.
+#
 # Why not `cargo test --workspace --exclude tests`: leaving that crate out
 # changes which features the other crates are built with (it turns on
 # test_mode), so it would compile most of the workspace a second time.
@@ -55,10 +58,53 @@ while IFS= read -r line; do
     fi
     ran=$((ran + 1))
 done < <(grep '"reason":"compiler-artifact"' "$json")
+[ "$ran" -gt 0 ] || { echo "!! no test binaries found" >&2; exit 1; }
+
+# The vendored crates are patched in, not workspace members, so the build
+# above makes no test targets for them, and the workspace's lockfile has
+# none of their dev-dependencies. Each is tested as a package of its own:
+# its lockfile starts as a copy of the server's, so it builds with the same
+# versions and only its dev-dependencies are added (the copy is ignored by
+# the crate's .gitignore and removed after), and the other vendored crates
+# are patched in as the server's Cargo.toml does. Only the crates whose own
+# tests guard changes of ours run; see each crate's VENDORED.md.
+root=$(pwd)
+vendored_patches=(calcard sieve-rs mail-parser mail-auth)
+run_vendored() {
+    local crate=$1
+    shift
+    local args=()
+    for dep in "${vendored_patches[@]}"; do
+        [ "$dep" = "$crate" ] && continue
+        args+=(--config "patch.crates-io.$dep.path=\"$root/vendor/$dep\"")
+    done
+    echo "==> vendor/$crate"
+    cp "$root/Cargo.lock" "$root/vendor/$crate/Cargo.lock"
+    # shellcheck disable=SC2086 # UNIT_TEST_ARGS is a list of flags
+    if ! (cd "$root/vendor/$crate" && CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}" cargo test --lib "${args[@]}" -- ${UNIT_TEST_ARGS:-} "$@"); then
+        failed+=("vendor/$crate")
+    fi
+    rm -f "$root/vendor/$crate/Cargo.lock"
+    ran=$((ran + 1))
+}
+# calcard: the tests that read the left-out resources/ can't run here (its
+# VENDORED.md lists them)
+run_vendored calcard \
+    --skip expand_rrule --skip parse_ical --skip parse_vcard \
+    --skip convert_jscalendar --skip convert_jscontact --skip remove_component_ids
+# sieve-rs: test_suite and parse_rfc read upstream's tests/, not kept
+run_vendored sieve-rs --skip tests::test_suite --skip compiler::tests::parse_rfc
+
+# The coordinator's NATS backend is optional and off in the build above.
+echo "==> coordinator (nats)"
+# shellcheck disable=SC2086 # UNIT_TEST_ARGS is a list of flags
+if ! cargo test -p coordinator --features nats --locked --lib -- ${UNIT_TEST_ARGS:-}; then
+    failed+=("coordinator (nats)")
+fi
+ran=$((ran + 1))
 
 echo
 echo "ran $ran test binaries"
-[ "$ran" -gt 0 ] || { echo "!! no test binaries found" >&2; exit 1; }
 if [ ${#failed[@]} -gt 0 ]; then
     printf '!! failed: %s\n' "${failed[@]}" >&2
     exit 1
