@@ -83,13 +83,7 @@ impl Server {
         expected_grant_type: Option<GrantType>,
         token_: &str,
     ) -> trc::Result<TokenInfo> {
-        let token = open_token(self.core.oauth.oauth_key.as_bytes(), token_).map_err(|_| {
-            trc::AuthEvent::Error
-                .into_err()
-                .ctx(trc::Key::Reason, FAILED_TO_DECODE_TOKEN)
-                .caused_by(trc::location!())
-                .details(token_.to_string())
-        })?;
+        let token = open_access_token(self.core.oauth.oauth_key.as_bytes(), token_)?;
 
         // Validate expiration
         let now = seconds_since_oauth_epoch();
@@ -236,6 +230,19 @@ fn seconds_since_oauth_epoch() -> u64 {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
         .saturating_sub(OAUTH_EPOCH)
+}
+
+/// inbuxa: a bearer value this server can't open, as an error that says how
+/// long it was but never what it was: it may be a live token from another
+/// provider, or any other secret a client sent, and the error is logged.
+fn open_access_token(key: &[u8], token: &str) -> trc::Result<RawToken> {
+    open_token(key, token).map_err(|_| {
+        trc::AuthEvent::Error
+            .into_err()
+            .ctx(trc::Key::Reason, FAILED_TO_DECODE_TOKEN)
+            .caused_by(trc::location!())
+            .ctx(trc::Key::Size, token.len())
+    })
 }
 
 #[cfg(test)]
@@ -442,5 +449,21 @@ mod tests {
         let token = seal_token(KEY, &raw, b"owner@example.org").unwrap();
         let opened = open_token(KEY, &token).unwrap();
         assert_eq!(opened.claims.as_deref(), Some("a;b;c;d@e.org;999"));
+    }
+
+    #[test]
+    fn a_token_that_fails_to_decode_is_not_logged() {
+        let presented = "eyJhbGciOiJSUzI1NiJ9.third-party-access-token.signature";
+        let err = open_access_token(KEY, presented).err().unwrap();
+        let logged = format!("{err:?} {err}");
+        assert!(!logged.contains("third-party-access-token"), "{logged}");
+        assert_eq!(
+            err.value_as_str(trc::Key::Reason),
+            Some(FAILED_TO_DECODE_TOKEN)
+        );
+        assert_eq!(
+            err.value_as_uint(trc::Key::Size),
+            Some(presented.len() as u64)
+        );
     }
 }
