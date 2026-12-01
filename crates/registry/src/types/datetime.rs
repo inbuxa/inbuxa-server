@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{
@@ -148,7 +150,12 @@ impl UTCDateTime {
 impl DateTime {
     pub fn from_timestamp(timestamp: i64) -> Self {
         // Ported from http://howardhinnant.github.io/date_algorithms.html#civil_from_days
-        let (z, seconds) = ((timestamp / 86400) + 719468, timestamp % 86400);
+        // inbuxa: Euclidean division, so a time before 1970 lands on the day
+        // before with a non-negative time of day instead of wrapping.
+        let (z, seconds) = (
+            timestamp.div_euclid(86400) + 719468,
+            timestamp.rem_euclid(86400),
+        );
         let era: i64 = (if z >= 0 { z } else { z - 146096 }) / 146097;
         let doe: u64 = (z - era * 146097) as u64; // [0, 146096]
         let yoe: u64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // [0, 399]
@@ -317,6 +324,20 @@ mod tests {
                 UTCDateTime::from_timestamp(timestamp).timestamp(),
                 timestamp
             );
+        }
+    }
+
+    // inbuxa: times before 1970 print as real dates, not wrapped hours.
+    #[test]
+    fn display_before_1970() {
+        for (timestamp, expected) in [
+            (-1, "1969-12-31T23:59:59Z"),
+            (-18000, "1969-12-31T19:00:00Z"),
+            (-86400, "1969-12-31T00:00:00Z"),
+            (-86401, "1969-12-30T23:59:59Z"),
+        ] {
+            let date = UTCDateTime::from_timestamp(timestamp);
+            assert_eq!(date.to_string(), expected);
         }
     }
 }
