@@ -30,7 +30,7 @@ pub struct AttrPath {
 impl AttrPath {
     /// Parses `urn:…:Schema:name.sub`, `name.sub` or `name`.
     pub fn parse(text: &str) -> Option<AttrPath> {
-        let (urn, rest) = if text.len() > 4 && text[..4].eq_ignore_ascii_case("urn:") {
+        let (urn, rest) = if has_urn_prefix(text) {
             let at = text.rfind(':')?;
             (Some(text[..at].to_string()), &text[at + 1..])
         } else {
@@ -72,6 +72,13 @@ impl std::fmt::Display for AttrPath {
         }
         Ok(())
     }
+}
+
+/// Whether `text` is longer than and starts with `urn:`, in any case. Compares
+/// bytes: slicing the text at byte 4 would panic when a multi-byte character
+/// spans it.
+pub fn has_urn_prefix(text: &str) -> bool {
+    text.len() > 4 && text.as_bytes()[..4].eq_ignore_ascii_case(b"urn:")
 }
 
 /// ATTRNAME = ALPHA *(nameChar), nameChar = "-" / "_" / DIGIT / ALPHA, and
@@ -508,6 +515,22 @@ mod tests {
     }
 
     #[test]
+    fn attr_path_survives_multi_byte_characters() {
+        // A multi-byte character across byte 4, where `urn:` is looked for
+        for text in [
+            "abc\u{e9}",
+            "a\u{e9}\u{e9}",
+            "urn\u{e9}:a",
+            "\u{e9}\u{e9}\u{e9}",
+        ] {
+            assert_eq!(AttrPath::parse(text), None, "{text}");
+        }
+        let path = AttrPath::parse("URN:x:Schema:name.sub").unwrap();
+        assert_eq!(path.urn.as_deref(), Some("URN:x:Schema"));
+        assert!(path.is("name", Some("sub")));
+    }
+
+    #[test]
     fn refuses_malformed_filters() {
         for text in [
             "",
@@ -518,6 +541,10 @@ mod tests {
             "userName eq \"a",
             "userName eq \"a\" extra",
             "1abc eq \"a\"",
+            // A multi-byte character across byte 4, where `urn:` is looked for
+            "abc\u{e9} eq \"x\"",
+            "a\u{e9}\u{e9} eq \"x\"",
+            "urn\u{e9}:a eq \"x\"",
         ] {
             let err = Filter::parse(text).unwrap_err();
             assert_eq!(
