@@ -152,7 +152,7 @@ class JmapClient:
                 "encryptionAtRest": {"@type": "Disabled"},
                 "permissions": {"@type": "Inherit"},
                 "roles": {"@type": "User"},
-                "locale": "en_US",
+                "locale": "en-US",
             }
         }
         response = self.call("x:Account/set", {"create": create})
