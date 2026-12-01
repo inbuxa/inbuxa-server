@@ -161,6 +161,36 @@ mod tests {
         );
     }
 
+    // A body that breaks off before its Content-Length is not handed on as
+    // if it were the whole body
+    #[tokio::test]
+    async fn request_body_that_breaks_off_is_not_used() {
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(serve_http1(
+            server,
+            service_fn(move |mut req| {
+                let tx = tx.clone();
+                async move {
+                    let body = http_proto::request::fetch_body(&mut req, 1024 * 1024, 0).await;
+                    tx.send(body).unwrap();
+                    Ok::<_, Infallible>(Response::new(Full::new(Bytes::new())))
+                }
+            }),
+        ));
+        client
+            .write_all(
+                b"POST /api/x HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\nabc",
+            )
+            .await
+            .unwrap();
+        client.shutdown().await.unwrap();
+        let body = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("fetch_body did not return after the body broke off");
+        assert_eq!(body, Some(None), "a cut-off body was returned as complete");
+    }
+
     // A client that never reads its answer is disconnected once the answer
     // stops moving
     #[tokio::test(start_paused = true)]
