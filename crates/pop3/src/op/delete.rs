@@ -28,7 +28,7 @@ impl<T: SessionStream> Session<T> {
         let mut response = Vec::new();
 
         for msg in &msgs {
-            if let Some(message) = mailbox.messages.get_mut(msg.saturating_sub(1) as usize) {
+            if let Some(message) = mailbox.message_mut_any(*msg) {
                 if !message.deleted {
                     response.extend_from_slice(format!("+OK message {msg} deleted\r\n").as_bytes());
                     message.deleted = true;

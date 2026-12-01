@@ -156,13 +156,55 @@ pub async fn test(test: &TestServer) {
     pop3.send("TOP 4 1").await;
     pop3.assert_read(ResponseType::Err).await;
 
+    // inbuxa: message numbers start at 1, there is no message 0
+    for cmd in ["LIST 0", "UIDL 0", "RETR 0", "TOP 0 0", "DELE 0"] {
+        pop3.send(cmd).await;
+        pop3.assert_read(ResponseType::Err).await;
+    }
+
     // DELE + RSET + QUIT (should not delete messages)
     pop3.send("DELE 1").await;
     pop3.assert_read(ResponseType::Ok).await;
     pop3.send("DELE 4").await;
     pop3.assert_read(ResponseType::Err).await;
+
+    // inbuxa: a message marked as deleted is not listed, counted or served,
+    // and the others keep their numbers
+    for cmd in ["LIST 1", "UIDL 1", "RETR 1", "TOP 1 0", "DELE 1"] {
+        pop3.send(cmd).await;
+        pop3.assert_read(ResponseType::Err).await;
+    }
+    pop3.send("STAT").await;
+    pop3.assert_read(ResponseType::Ok)
+        .await
+        .assert_contains("+OK 2 406");
+    for cmd in ["LIST", "UIDL"] {
+        pop3.send(cmd).await;
+        let lines = pop3
+            .assert_read(ResponseType::Multiline)
+            .await
+            .assert_contains("+OK 2 messages");
+        let numbers = lines[1..lines.len() - 1]
+            .iter()
+            .map(|line| line.split_once(' ').unwrap().0)
+            .collect::<Vec<_>>();
+        assert_eq!(numbers, ["2", "3"], "{cmd}: {lines:?}");
+    }
+    pop3.send("LIST 2").await;
+    pop3.assert_read(ResponseType::Ok)
+        .await
+        .assert_contains("+OK 2 203");
+
     pop3.send("RSET").await;
     pop3.assert_read(ResponseType::Ok).await;
+    pop3.send("LIST 1").await;
+    pop3.assert_read(ResponseType::Ok)
+        .await
+        .assert_contains("+OK 1 203");
+    pop3.send("STAT").await;
+    pop3.assert_read(ResponseType::Ok)
+        .await
+        .assert_contains("+OK 3 609");
     pop3.send("QUIT").await;
     let mut pop3 = Pop3Connection::connect().await;
     pop3.authenticate(account.name(), account.secret()).await;

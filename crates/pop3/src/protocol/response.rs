@@ -13,7 +13,9 @@ use utils::chained_bytes::SliceRange;
 pub enum Response<'x, T> {
     Ok(Cow<'static, str>),
     Err(Cow<'static, str>),
-    List(Vec<T>),
+    // inbuxa: each entry carries its message number, deleted messages are
+    // left out of a listing without renumbering the rest
+    List(Vec<(u32, T)>),
     Message {
         bytes: SliceRange<'x>,
         lines: Option<u32>,
@@ -44,8 +46,8 @@ impl<'x, T: Display> Response<'x, T> {
             Response::List(octets) => {
                 let mut buf = Vec::with_capacity(octets.len() * 8 + 10);
                 buf.extend_from_slice(format!("+OK {} messages\r\n", octets.len()).as_bytes());
-                for (num, octet) in octets.iter().enumerate() {
-                    buf.extend_from_slice((num + 1).to_string().as_bytes());
+                for (num, octet) in octets {
+                    buf.extend_from_slice(num.to_string().as_bytes());
                     buf.extend_from_slice(b" ");
                     buf.extend_from_slice(octet.to_string().as_bytes());
                     buf.extend_from_slice(b"\r\n");
@@ -208,8 +210,12 @@ mod tests {
                 "-ERR permission denied\r\n",
             ),
             (
-                Response::List(vec![100, 200, 300]),
+                Response::List(vec![(1, 100), (2, 200), (3, 300)]),
                 "+OK 3 messages\r\n1 100\r\n2 200\r\n3 300\r\n.\r\n",
+            ),
+            (
+                Response::List(vec![(1, 100), (3, 300)]),
+                "+OK 2 messages\r\n1 100\r\n3 300\r\n.\r\n",
             ),
             (
                 Response::Capability {

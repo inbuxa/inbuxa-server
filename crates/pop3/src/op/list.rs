@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use std::time::Instant;
@@ -21,7 +23,7 @@ impl<T: SessionStream> Session<T> {
         let op_start = Instant::now();
         let mailbox = self.state.mailbox();
         if let Some(msg) = msg {
-            if let Some(message) = mailbox.messages.get(msg.saturating_sub(1) as usize) {
+            if let Some(message) = mailbox.message(msg) {
                 trc::event!(
                     Pop3(trc::Pop3Event::ListMessage),
                     SpanId = self.session_id,
@@ -46,8 +48,13 @@ impl<T: SessionStream> Session<T> {
             );
 
             self.write_bytes(
-                Response::List(mailbox.messages.iter().map(|m| m.size).collect::<Vec<_>>())
-                    .serialize(),
+                Response::List(
+                    mailbox
+                        .live_messages()
+                        .map(|(num, m)| (num, m.size))
+                        .collect::<Vec<_>>(),
+                )
+                .serialize(),
             )
             .await
         }
@@ -62,7 +69,7 @@ impl<T: SessionStream> Session<T> {
         let op_start = Instant::now();
         let mailbox = self.state.mailbox();
         if let Some(msg) = msg {
-            if let Some(message) = mailbox.messages.get(msg.saturating_sub(1) as usize) {
+            if let Some(message) = mailbox.message(msg) {
                 trc::event!(
                     Pop3(trc::Pop3Event::UidlMessage),
                     SpanId = self.session_id,
@@ -91,9 +98,8 @@ impl<T: SessionStream> Session<T> {
             self.write_bytes(
                 Response::List(
                     mailbox
-                        .messages
-                        .iter()
-                        .map(|m| format!("{}{}", mailbox.uid_validity, m.uid))
+                        .live_messages()
+                        .map(|(num, m)| (num, format!("{}{}", mailbox.uid_validity, m.uid)))
                         .collect::<Vec<_>>(),
                 )
                 .serialize(),
@@ -109,17 +115,16 @@ impl<T: SessionStream> Session<T> {
             .enforce_permission(Permission::Pop3Stat)?;
 
         let op_start = Instant::now();
-        let mailbox = self.state.mailbox();
+        let (total, size) = self.state.mailbox().stat();
 
         trc::event!(
             Pop3(trc::Pop3Event::Stat),
             SpanId = self.session_id,
-            Total = mailbox.total,
-            Size = mailbox.size,
+            Total = total,
+            Size = size,
             Elapsed = op_start.elapsed()
         );
 
-        self.write_ok(format!("{} {}", mailbox.total, mailbox.size))
-            .await
+        self.write_ok(format!("{total} {size}")).await
     }
 }
