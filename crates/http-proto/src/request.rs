@@ -33,7 +33,18 @@ pub async fn fetch_body(
     loop {
         let frame = match tokio::time::timeout(BODY_IDLE_TIMEOUT, req.frame()).await {
             Ok(Some(Ok(frame))) => frame,
-            Ok(_) => break,
+            Ok(None) => break,
+            // inbuxa: a body that breaks off part way (the client went away,
+            // or sent less than its Content-Length) is not a complete body
+            Ok(Some(Err(err))) => {
+                trc::event!(
+                    Http(trc::HttpEvent::Error),
+                    SpanId = session_id,
+                    Reason = err.to_string(),
+                    Size = bytes.len(),
+                );
+                return None;
+            }
             Err(_) => {
                 trc::event!(
                     Http(trc::HttpEvent::Error),
