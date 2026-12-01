@@ -304,6 +304,12 @@ impl App {
 /// Whether less than `percent_free` of the disk holding `path` is free.
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 fn disk_nearly_full(path: &std::path::Path, percent_free: u64) -> bool {
+    // The unit tests spool under the temp dir, so on a machine whose temp
+    // disk was over 90% full every test that sends mail got 452 and failed
+    // (#640 R-T6). They test a full spool with its cap instead.
+    if cfg!(test) {
+        return false;
+    }
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     unsafe extern "C" {
         fn statvfs(path: *const std::ffi::c_char, buf: *mut std::ffi::c_void) -> i32;
