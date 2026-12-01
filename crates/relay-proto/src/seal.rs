@@ -312,29 +312,52 @@ impl Opener {
 
     /// Takes more sealed bytes, and appends the plaintext of each whole chunk
     /// to `out`.
+    ///
+    /// Whole chunks are opened straight from `data`, and only an unfinished
+    /// one is kept for the next call, so a whole message is read once.
     pub fn update(&mut self, data: &[u8], out: &mut Vec<u8>) -> Result<(), SealError> {
-        self.buf.extend_from_slice(data);
+        if self.buf.is_empty() {
+            let used = self.open_chunks(data, out)?;
+            self.buf.extend_from_slice(&data[used..]);
+            Ok(())
+        } else {
+            let mut buf = std::mem::take(&mut self.buf);
+            buf.extend_from_slice(data);
+            let opened = self.open_chunks(&buf, out);
+            if let Ok(used) = opened {
+                buf.drain(..used);
+            }
+            self.buf = buf;
+            opened.map(|_| ())
+        }
+    }
+
+    /// Opens the whole chunks at the start of `input`, and returns how many
+    /// bytes they took.
+    fn open_chunks(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<usize, SealError> {
+        let mut pos = 0;
         loop {
-            if self.buf.len() < 4 {
-                return Ok(());
+            let rest = &input[pos..];
+            if rest.len() < 4 {
+                return Ok(pos);
             }
             if self.done {
                 return Err(SealError::Corrupt);
             }
-            let frame = u32::from_be_bytes(self.buf[..4].try_into().expect("4 bytes"));
+            let frame = u32::from_be_bytes(rest[..4].try_into().expect("4 bytes"));
             let last = frame & LAST_BIT != 0;
             let len = (frame & !LAST_BIT) as usize;
             if !(TAG_LEN..=CHUNK_SIZE + TAG_LEN).contains(&len) {
                 return Err(SealError::Corrupt);
             }
-            if self.buf.len() < 4 + len {
-                return Ok(());
+            if rest.len() < 4 + len {
+                return Ok(pos);
             }
-            let chunk = self.buf[4..4 + len].to_vec();
-            self.buf.drain(..4 + len);
+            let chunk = rest[4..4 + len].to_vec();
             let plaintext = self.ctx.open(&chunk_aad(&self.aad, last), chunk)?;
             self.done = last;
             out.extend_from_slice(&plaintext);
+            pos += 4 + len;
         }
     }
 
@@ -504,5 +527,44 @@ mod tests {
         assert_eq!(open(&other, b"id", &sealed), Err(SealError::Corrupt));
         // Not a stream.
         assert_eq!(open(&secret, b"id", b"hello"), Err(SealError::Corrupt));
+    }
+
+    #[test]
+    fn large_stream_opens_without_buffering_it() {
+        let (secret, public) = generate_keypair();
+        let data: Vec<u8> = (0..8 * 1024 * 1024 + 12_345)
+            .map(|i: usize| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        let sealed = seal(&public, b"big", &data).unwrap();
+        assert_eq!(open(&secret, b"big", &sealed).unwrap(), data);
+
+        // All but the last few bytes at once: only the unfinished last
+        // chunk is kept, not a copy of the whole stream.
+        let body = &sealed[HEADER_LEN..];
+        let mut opener = Opener::new(&secret, &sealed[..HEADER_LEN], b"big").unwrap();
+        let mut out = Vec::new();
+        opener.update(&body[..body.len() - 3], &mut out).unwrap();
+        assert!(opener.buf.capacity() <= 4 + CHUNK_SIZE + TAG_LEN);
+        opener.update(&body[body.len() - 3..], &mut out).unwrap();
+        opener.finish().unwrap();
+        assert_eq!(out, data);
+
+        // Pieces of uneven sizes, small and large, give the same bytes.
+        let mut opener = Opener::new(&secret, &sealed[..HEADER_LEN], b"big").unwrap();
+        let mut out = Vec::new();
+        let mut rest = body;
+        for size in [1, 3, 70_000, 2 * 1024 * 1024 + 5, 9, 65_559, 1_000_003]
+            .into_iter()
+            .cycle()
+        {
+            if rest.is_empty() {
+                break;
+            }
+            let (piece, tail) = rest.split_at(size.min(rest.len()));
+            opener.update(piece, &mut out).unwrap();
+            rest = tail;
+        }
+        opener.finish().unwrap();
+        assert_eq!(out, data);
     }
 }
