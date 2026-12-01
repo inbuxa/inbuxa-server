@@ -81,6 +81,12 @@ impl SearchIndexTask for Server {
                     let account_id = task.account_id.document_id();
                     let document_id = task.document_id.document_id();
 
+                    // inbuxa: tests only: a document that makes indexing panic
+                    #[cfg(feature = "test_mode")]
+                    if document_id == TEST_PANIC_DOCUMENT_ID {
+                        panic!("Simulated indexing panic");
+                    }
+
                     let document = match task.document_type {
                         IndexDocumentType::Email => {
                             build_email_document(self, account_id, document_id).await
@@ -504,6 +510,10 @@ pub(crate) async fn reindex_account(server: &Server, account_id: u32) -> trc::Re
 
     Ok(())
 }
+
+/// inbuxa: tests only: an IndexDocument task for this document id panics.
+#[cfg(feature = "test_mode")]
+pub const TEST_PANIC_DOCUMENT_ID: u32 = u32::MAX - 1;
 
 /// inbuxa: tests only: writes an account's emails to the search index as an
 /// index task would, for tests that need one to run at a set moment.
