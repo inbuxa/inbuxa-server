@@ -13,7 +13,7 @@ pub mod filter;
 pub mod path;
 
 pub use error::{ScimError, ScimType};
-pub use filter::{AttrPath, CompareOp, Filter};
+pub use filter::{AttrPath, CompareOp, Filter, has_urn_prefix};
 pub use path::PatchPath;
 
 pub const SCHEMA_USER: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
