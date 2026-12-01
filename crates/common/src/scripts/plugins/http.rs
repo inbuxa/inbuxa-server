@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use std::time::Duration;
@@ -36,9 +38,10 @@ pub async fn exec_header(ctx: PluginContext<'_>) -> trc::Result<Variable> {
         .send()
         .await
         .map_err(|err| {
+            // inbuxa: the URL under Url, where a key or token in it is masked
             trc::SieveEvent::RuntimeError
                 .into_err()
-                .reason(err)
+                .http_reason(err)
                 .details("Failed to send request")
         })
         .map(|response| {

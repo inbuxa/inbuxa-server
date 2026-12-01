@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use std::{borrow::Cow, fmt::Debug, str::FromStr, time::Duration};
@@ -208,18 +210,27 @@ impl EventType {
     }
 
     pub fn from_http_error(self, err: reqwest::Error) -> Error {
-        self.into_err()
-            .ctx_opt(
-                Key::Url,
-                err.url().map(|url| url.as_ref().to_compact_string()),
-            )
-            .ctx_opt(Key::Code, err.status().map(|status| status.as_u16()))
-            .reason(err)
+        self.into_err().http_reason(err)
     }
 
     pub fn from_http_str_error(self, err: reqwest::header::ToStrError) -> Error {
         self.reason(err)
             .details("Failed to convert header to string")
+    }
+}
+
+impl Error {
+    /// inbuxa: why an HTTP request failed. reqwest's own text names the
+    /// URL with its query string, which can carry an API key or a token, so
+    /// the reason is the text without it; the URL goes under Url (unless
+    /// the error names one already), where credentials are masked.
+    pub fn http_reason(self, err: reqwest::Error) -> Error {
+        let this = match err.url() {
+            Some(url) => self.ctx_unique(Key::Url, url.as_str().to_compact_string()),
+            None => self,
+        };
+        this.ctx_opt(Key::Code, err.status().map(|status| status.as_u16()))
+            .reason(err.without_url())
     }
 }
 
@@ -594,5 +605,46 @@ impl FromStr for Key {
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
         Key::parse(s).ok_or(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{EventType, Key, StoreEvent, Value};
+
+    // inbuxa: a failed request's reason doesn't repeat its URL, whose query
+    // can carry a key; the URL is under Url, which every output masks
+    #[tokio::test]
+    async fn http_errors_keep_the_url_out_of_the_reason() {
+        let url = "http://127.0.0.1:1/list.txt?key=list-secret";
+        let failed = || async { reqwest::Client::new().get(url).send().await.unwrap_err() };
+        assert!(failed().await.to_string().contains("list-secret"));
+
+        for mut err in [
+            EventType::Store(StoreEvent::HttpStoreError).from_http_error(failed().await),
+            StoreEvent::MeilisearchError
+                .into_err()
+                .http_reason(failed().await),
+        ] {
+            let reason = err.value(Key::Reason).map(|value| format!("{value:?}"));
+            assert!(
+                reason
+                    .as_deref()
+                    .is_some_and(|r| !r.contains("list-secret")),
+                "{reason:?}"
+            );
+            crate::redact::redact_keys(&mut err.0.keys);
+            assert!(!format!("{err:?}").contains("list-secret"), "{err:?}");
+            assert!(
+                matches!(err.value(Key::Url), Some(Value::String(url)) if url.contains("127.0.0.1:1/list.txt")),
+                "{err:?}"
+            );
+        }
+
+        // A URL the caller named already isn't added again
+        let err = StoreEvent::HttpStoreError
+            .ctx(Key::Url, url)
+            .http_reason(failed().await);
+        assert_eq!(err.0.keys.iter().filter(|(k, _)| *k == Key::Url).count(), 1);
     }
 }
