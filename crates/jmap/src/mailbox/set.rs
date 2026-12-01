@@ -657,18 +657,24 @@ impl MailboxSet for Server {
                     )));
             }
 
-            // inbuxa: a sharee passes on only the rights it holds itself.
+            // inbuxa: a sharee changes who has a mailbox only with the Share
+            // right on it, however shareWith is set (whole or by a patch
+            // path), and passes on only the rights it holds itself.
             if ctx.is_shared
                 && let Some(current) = current.as_ref()
-                && grants_beyond(
-                    &current.inner.acls.effective_acl(ctx.access_token),
-                    &changes.acls,
-                    &current.inner.acls,
-                )
             {
-                return Ok(Err(SetError::forbidden()
-                    .with_property(MailboxProperty::ShareWith)
-                    .with_description("You can only share rights you hold yourself.")));
+                let held = current.inner.acls.effective_acl(ctx.access_token);
+                if !held.contains(Acl::Share) {
+                    return Ok(Err(SetError::forbidden()
+                        .with_property(MailboxProperty::ShareWith)
+                        .with_description(
+                            "You are not allowed to change the permissions of this mailbox.",
+                        )));
+                } else if grants_beyond(&held, &changes.acls, &current.inner.acls) {
+                    return Ok(Err(SetError::forbidden()
+                        .with_property(MailboxProperty::ShareWith)
+                        .with_description("You can only share rights you hold yourself.")));
+                }
             }
 
             if !changes.acls.is_empty()

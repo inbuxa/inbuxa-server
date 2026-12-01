@@ -486,6 +486,21 @@ pub async fn test(test: &TestServer) {
         .await
         .unwrap();
 
+    // inbuxa: renaming is not sharing, nor through a shareWith patch path
+    let response = john
+        .jmap_method_call(
+            "Mailbox/set",
+            json!({"accountId": jane.id_string(), "update": {mailbox_id.as_str(): {
+                format!("shareWith/{}", bill.id_string()): {"mayReadItems": true}}}}),
+        )
+        .await
+        .0;
+    assert_eq!(
+        response["methodResponses"][0][1]["notUpdated"][mailbox_id.as_str()]["type"],
+        "forbidden",
+        "a mailbox was shared on without the Share right: {response}"
+    );
+
     // Try moving a message
     assert_forbidden(
         john_client
