@@ -168,7 +168,9 @@ jobs:
       - uses: coffey-labs/actions/checkout@fab0c4d45e0162963965f1555df27b7bed5e20ec
       - run: |
           echo "$PACKAGE_TOKEN" | docker login -u jcoffey-dev --password-stdin "$REGISTRY"
-          docker run --privileged --rm tonistiigi/binfmt --install arm64
+          # QEMU for arm64, registered in the host kernel: that needs
+          # --privileged, so the image is pinned by digest like every other.
+          docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
           docker buildx create --use --name gitea-builder --driver docker-container || docker buildx use gitea-builder
       # The index is built from the two per-architecture tags rather than from
       # :<version>, which by now is the amd64 image and would be read as such.
@@ -213,7 +215,7 @@ jobs:
       - uses: coffey-labs/actions/checkout@fab0c4d45e0162963965f1555df27b7bed5e20ec
       - run: |
           echo "$PACKAGE_TOKEN" | docker login -u jcoffey-dev --password-stdin "$REGISTRY"
-          docker run --privileged --rm tonistiigi/binfmt --install arm64
+          docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
           docker buildx create --use --name gitea-builder --driver docker-container || docker buildx use gitea-builder
       - run: |
           set -eu
