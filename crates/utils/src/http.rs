@@ -169,7 +169,12 @@ pub fn build_http_headers(
     let mut headers = HeaderMap::new();
 
     if let Some(content_type) = content_type {
-        headers.insert(CONTENT_TYPE, HeaderValue::from_str(content_type).unwrap());
+        // inbuxa: an error for a value a header can't carry, not a panic
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_str(content_type)
+                .map_err(|err| format!("Invalid content type: {err}"))?,
+        );
     }
 
     for (header, value) in raw_headers
@@ -198,8 +203,36 @@ pub fn build_http_headers(
             .unwrap(),
         );
     } else if let Some(token) = token {
-        headers.insert(AUTHORIZATION, format!("Bearer {}", token).parse().unwrap());
+        // inbuxa: an error for a token a header can't carry (a newline, say,
+        // from a secret read from the environment), not a panic; the error
+        // leaves the token out
+        headers.insert(
+            AUTHORIZATION,
+            format!("Bearer {}", token)
+                .parse()
+                .map_err(|err| format!("Invalid bearer token: {err}"))?,
+        );
     }
 
     Ok(headers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_http_headers;
+
+    #[test]
+    fn unusable_token_or_content_type_is_an_error() {
+        let err = build_http_headers([], None, None, Some("secret\n"), None).unwrap_err();
+        assert!(err.starts_with("Invalid bearer token"), "{err}");
+        assert!(!err.contains("secret"), "{err}");
+
+        let err = build_http_headers([], None, None, None, Some("text/plain\r\nx: y")).unwrap_err();
+        assert!(err.starts_with("Invalid content type"), "{err}");
+
+        let headers =
+            build_http_headers([], None, None, Some("secret"), Some("application/json")).unwrap();
+        assert_eq!(headers["authorization"], "Bearer secret");
+        assert_eq!(headers["content-type"], "application/json");
+    }
 }
