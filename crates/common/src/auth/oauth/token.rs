@@ -7,7 +7,7 @@
  */
 
 use super::{GrantType, crypto::SymmetricEncrypt};
-use crate::Server;
+use crate::{Server, auth::RECOVERY_ADMIN_ID};
 use base64::{Engine, engine::general_purpose};
 use std::time::SystemTime;
 use store::rand::{RngExt, rng};
@@ -89,6 +89,17 @@ impl Server {
         let now = seconds_since_oauth_epoch();
         if token.expiry <= now || token.issued_at > now {
             return Err(trc::AuthEvent::TokenExpired.into_err());
+        }
+
+        // inbuxa: a token for the recovery administrator holds only while it
+        // exists, in bootstrap and recovery mode. Its tokens carry no
+        // credential version, so without this one minted during recovery
+        // would stay a full-admin credential after it, on every node sharing
+        // the store, whatever its grant type
+        if token.account_id == RECOVERY_ADMIN_ID && self.registry().recovery_admin().is_none() {
+            return Err(trc::AuthEvent::TokenExpired
+                .into_err()
+                .details("Recovery administrator token outside recovery mode"));
         }
 
         // Validate grant type
