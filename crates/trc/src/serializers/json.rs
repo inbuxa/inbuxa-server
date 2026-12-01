@@ -252,7 +252,9 @@ impl Serialize for JsonEventSerializer<&Value> {
                 with_id: self.with_id,
             }
             .serialize(serializer),
-            Value::None => unreachable!(),
+            // inbuxa: an array can hold a missing value (a Vec<Option<_>>);
+            // write null, as the text format writes (null), rather than panic
+            Value::None => serializer.serialize_none(),
         }
     }
 }
@@ -310,5 +312,23 @@ impl<'de> serde::Deserialize<'de> for MetricType {
     {
         let s = <&str>::deserialize(deserializer)?;
         Self::parse(s).ok_or_else(|| serde::de::Error::unknown_variant(s, &[]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_value_in_an_array_is_null() {
+        let value = Value::Array(vec![Value::UInt(1), Value::None]);
+        let json = serde_json::to_string(&JsonEventSerializer {
+            inner: &value,
+            with_spans: false,
+            with_description: false,
+            with_id: false,
+        })
+        .unwrap();
+        assert_eq!(json, "[1,null]");
     }
 }
