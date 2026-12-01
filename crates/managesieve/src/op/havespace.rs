@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use std::time::Instant;
@@ -50,13 +52,14 @@ impl<T: SessionStream> Session<T> {
 
         // Validate quota
         if account.disk_quota() == 0
-            || size as i64
-                + self
-                    .server
+            || fits_quota(
+                size,
+                self.server
                     .get_used_quota_account(account_id)
                     .await
-                    .caused_by(trc::location!())?
-                <= account.disk_quota() as i64
+                    .caused_by(trc::location!())?,
+                account.disk_quota(),
+            )
         {
             trc::event!(
                 ManageSieve(trc::ManageSieveEvent::HaveSpace),
@@ -72,5 +75,26 @@ impl<T: SessionStream> Session<T> {
                 .details("Quota exceeded.")
                 .code(ResponseCode::QuotaMaxSize))
         }
+    }
+}
+
+// inbuxa: the size comes from the client. Cast to i64 a huge size wrapped
+// negative and was reported as fitting, so compare in u64 and saturate.
+fn fits_quota(size: usize, used: i64, quota: u64) -> bool {
+    (size as u64).saturating_add(used.max(0) as u64) <= quota
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fits_quota;
+
+    #[test]
+    fn huge_size_does_not_fit() {
+        assert!(fits_quota(100, 900, 1000));
+        assert!(!fits_quota(101, 900, 1000));
+        assert!(fits_quota(0, -5, 1000));
+        assert!(!fits_quota(usize::MAX, 0, 1000));
+        assert!(!fits_quota(i64::MAX as usize, 900, 1000));
+        assert!(!fits_quota(usize::MAX, i64::MAX, u64::MAX - 1));
     }
 }
