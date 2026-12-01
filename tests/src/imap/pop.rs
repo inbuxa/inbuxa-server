@@ -302,3 +302,16 @@ pub async fn test(test: &TestServer) {
         .await;
     admin.reload_settings().await;
 }
+
+// inbuxa: a POP3 session open when the server shuts down gets a POP3 -ERR,
+// not the IMAP "* BYE". Shuts the test server's listeners down, so it runs
+// last.
+pub async fn test_shutdown(test: &TestServer) {
+    println!("Running POP3 shutdown test...");
+
+    let mut pop3 = Pop3Connection::connect().await;
+    test.shutdown();
+    pop3.assert_read(ResponseType::Err)
+        .await
+        .assert_contains("-ERR Server shutting down.");
+}

@@ -325,6 +325,9 @@ pub async fn imap_tests() {
     // inbuxa: clients that stop reading are dropped
     write_stall::test(&test).await;
 
+    // inbuxa: shuts the listeners down, keep last
+    pop::test_shutdown(&test).await;
+
     // Print elapsed time
     let elapsed = start_time.elapsed();
     println!(

@@ -127,7 +127,8 @@ impl<T: SessionStream> Session<T> {
                         CausedBy = trc::location!()
                     );
 
-                    self.write_bytes(&b"* BYE Server shutting down.\r\n"[..]).await.ok();
+                    // inbuxa: a POP3 reply, not the IMAP untagged BYE
+                    self.write_bytes(&b"-ERR Server shutting down.\r\n"[..]).await.ok();
                     break;
                 }
             };
