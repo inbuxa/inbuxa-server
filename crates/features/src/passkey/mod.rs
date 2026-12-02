@@ -39,9 +39,6 @@ const KIND_HANDLE_ACCOUNT: u8 = b'u';
 const KIND_TICKET: u8 = b't';
 const KIND_EPOCH: u8 = b'e';
 
-/// Passkeys per account, pending ones included, unless `maxPasskeys` says
-/// otherwise (PK-5).
-pub const MAX_PASSKEYS: usize = 10;
 /// How long a registration ticket stays good (PK-6).
 pub const TICKET_SECONDS: u64 = 600;
 /// The longest name (PK-5).
