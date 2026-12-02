@@ -69,10 +69,15 @@ There is one edition and no paid tier. Nothing checks a license key.
 
 ## Where it came from
 
-**inbuxa** started as a fork of Stalwart.
-[Where the code comes from](https://docs.inbuxa.org/provenance/) has the full
-record. Moving from a Stalwart 0.16 server is an export and an import, covered
-in [Coming from Stalwart](https://docs.inbuxa.org/install/migrating/).
+**inbuxa**'s mail server and admin console began as branches of Stalwart's
+AGPL code, the server at v0.16 and the console at v1.0.11. Features that code
+didn't include were rebuilt clean-room from public sources, and the webmail is
+built on [ihasmail](https://ihasmail.org), another Coffey Labs project.
+**inbuxa** has been developed independently since, and the full record is on
+the [provenance page](https://docs.inbuxa.org/provenance/).
+
+Moving from a Stalwart 0.16 server is an export and an import, covered in
+[Coming from Stalwart](https://docs.inbuxa.org/install/migrating/).
 
 ## Building
 
