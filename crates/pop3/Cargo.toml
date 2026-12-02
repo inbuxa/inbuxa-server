@@ -7,7 +7,6 @@ edition = "2024"
 store = { path = "../store" }
 common = { path = "../common" }
 directory = { path = "../directory" }
-imap = { path = "../imap" }
 utils = { path = "../utils" }
 trc = { path = "../trc" }
 types = { path = "../types" }

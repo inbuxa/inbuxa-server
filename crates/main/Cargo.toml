@@ -17,27 +17,22 @@ path = "src/main.rs"
 [dependencies]
 serde_json = "1.0"
 store = { path = "../store" }
-coordinator = { path = "../coordinator" }
+coordinator = { path = "../coordinator" } # no code names it; the redis and nats features below do
 jmap = { path = "../jmap" }
 types = { path = "../types" }
 smtp = { path = "../smtp" }
 smtp-proto = { version = "0.2", features = ["rkyv", "serde"] }
 imap = { path = "../imap" }
 pop3 = { path = "../pop3" }
-spam-filter = { path = "../spam-filter" }
 managesieve = { path = "../managesieve" }
 common = { path = "../common" }
-email = { path = "../email" }
-directory = { path = "../directory" }
+directory = { path = "../directory" } # no code names it; the sqlite, postgres and mysql features below do
 http = { path = "../http" }
-scim = { path = "../scim" }
-dav = { path = "../dav" }
-groupware = { path = "../groupware" }
+dav = { path = "../dav" } # no code names it; the dev_mode feature below does
 services = { path = "../services" }
 trc = { path = "../trc" }
 utils = { path = "../utils" }
 registry = { path = "../registry" }
-http_proto = { path = "../http-proto" }
 migration = { path = "../migration" }
 tokio = { version = "1.53", features = ["full"] }
 rustls = { version = "0.23.43", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
