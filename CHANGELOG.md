@@ -11,6 +11,48 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/changelog-check.py`).
 
+## [2026.12.2] - 2026-12-02
+
+2026.11.30 with the 27.1 freeze review's fixes that apply to the 2026
+line. The same fixes are in 27.1-rc.53.
+
+### Changed
+- Logs, live tracing and every telemetry output leave out HTTP bodies and
+  mask credentials: sign-in commands, bearer values, webhook, feed and
+  header secrets, URL query strings, and DNS provider and Azure SAS
+  secrets. Stored hashes, passwords and TOTP seeds stay out of directory
+  errors. (#777)
+- The release jobs pin the binfmt image they run privileged. (#777)
+
+### Fixed
+- IMAP: a delegate below full rights can't MOVE mail out of a locked
+  account. (#777)
+- ManageSieve: each command is checked against the state it runs in.
+  (#777)
+- JMAP sharing: changing who has a mailbox needs the Share right however
+  the change is sent; a sub-mailbox a sharee creates is shared only as its
+  parent allows; a sharee deletes a message only with the right on all its
+  mailboxes. A malformed request is answered with why, not with the
+  request. (#777)
+- Accounts: a failed account lookup stops a legal-hold delete instead of
+  allowing it; a tenant administrator can't undo a server administrator's
+  lock; a recovery administrator's token ends with recovery mode; the
+  setup bootstrap step runs once. (#777)
+- Scheduled reports: a CSV cell that starts like a formula is kept as
+  text. (#777)
+- No longer panics: SCIM filters, PATCH paths and the attributes parameter
+  with an accented letter; a compressed P-256 web push key; a malformed
+  DTSTART on a deleted event. OIDC fetches a provider's keys at most once
+  per interval for unknown key ids. (#777)
+
+### Before you upgrade
+- 2026.11.30 to 2026.12.2 rolls like any update, with no store layout
+  step.
+- A secret read from a server file must be a regular file of at most
+  1 MiB. A symbolic link to one still works, so mounted Kubernetes and
+  Docker secrets are unaffected; a directory, a device or a larger file
+  now fails with an error that says so.
+
 ## [2026.11.30] - 2026-11-30
 
 2026.11.26 with security fixes (three high, two medium) and one logging
