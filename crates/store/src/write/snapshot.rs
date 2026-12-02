@@ -86,8 +86,6 @@ impl Store {
             Store::RocksDb(store) => store.path().to_path_buf(),
             #[cfg(feature = "sqlite")]
             Store::SQLite(_) => return Err(NotSnapshottable::DataStore("SQLite")),
-            #[cfg(feature = "foundation")]
-            Store::FoundationDb(_) => return Err(NotSnapshottable::DataStore("FoundationDB")),
             #[cfg(feature = "postgres")]
             Store::PostgreSQL(_) => return Err(NotSnapshottable::DataStore("PostgreSQL")),
             #[cfg(feature = "mysql")]

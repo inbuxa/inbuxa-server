@@ -51,7 +51,7 @@ ordinary.
 
 | Where | Field | Default | Meaning |
 |---|---|---|---|
-| `x:TracingStore` (singleton) | `@type` | schema `Disabled`; first boot inserts `Default` | `Disabled`: no trace history. `Default`: the data store. `FoundationDb`, `PostgreSql`, `MySql`: a store of its own |
+| `x:TracingStore` (singleton) | `@type` | schema `Disabled`; first boot inserts `Default` | `Disabled`: no trace history. `Default`: the data store. `PostgreSql`, `MySql`: a store of its own |
 | `x:MetricsStore` (singleton) | `@type` | as above | The same, for metric history |
 | `x:DataRetention` | `holdTracesFor` | 30 days | Duration, nullable. How long a trace is kept |
 | | `holdMetricsFor` | 90 days | Duration, nullable. How long a metric sample is kept |

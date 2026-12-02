@@ -36,10 +36,6 @@ pub fn location(member: &BlobStoreBase) -> String {
         BlobStoreBase::FileSystem(fs) => {
             format!("FileSystem {}", fs.path.trim_end_matches('/'))
         }
-        BlobStoreBase::FoundationDb(fdb) => format!(
-            "FoundationDb {}",
-            fdb.cluster_file.as_deref().unwrap_or("default")
-        ),
         BlobStoreBase::PostgreSql(pg) => {
             format!("PostgreSql {}:{} {}", pg.host, pg.port, pg.database)
         }
@@ -50,10 +46,6 @@ pub fn location(member: &BlobStoreBase) -> String {
 #[allow(unreachable_patterns, unused_variables)]
 async fn open_member(member: BlobStoreBase) -> Result<BlobStore, String> {
     match member {
-        #[cfg(feature = "foundation")]
-        BlobStoreBase::FoundationDb(config) => crate::backend::foundationdb::FdbStore::open(config)
-            .await
-            .map(BlobStore::Store),
         #[cfg(feature = "postgres")]
         BlobStoreBase::PostgreSql(config) => crate::backend::postgres::PostgresStore::open(config)
             .await

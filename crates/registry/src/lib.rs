@@ -10,6 +10,7 @@
 
 pub mod jmap;
 pub mod pickle;
+pub mod retired;
 pub mod schema;
 pub mod types;
 pub mod utils;

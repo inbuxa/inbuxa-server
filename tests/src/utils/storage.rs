@@ -15,10 +15,10 @@ use registry::{
         enums::{BlobStoreType, DataStoreType, InMemoryStoreType, SearchStoreType},
         prelude::Object,
         structs::{
-            BlobStore, DataStore, ElasticSearchStore, FileSystemStore, FoundationDbStore, HttpAuth,
-            HttpAuthBasic, HttpAuthBearer, InMemoryStore, MeilisearchStore, MySqlStore,
-            PostgreSqlStore, PublicStringOptional, PublicStringValue, RedisStore, RocksDbStore,
-            S3Store, S3StoreCustomRegion, S3StoreRegion, SearchStore, SecretKey, SecretKeyOptional,
+            BlobStore, DataStore, ElasticSearchStore, FileSystemStore, HttpAuth, HttpAuthBasic,
+            HttpAuthBearer, InMemoryStore, MeilisearchStore, MySqlStore, PostgreSqlStore,
+            PublicStringOptional, PublicStringValue, RedisStore, RocksDbStore, S3Store,
+            S3StoreCustomRegion, S3StoreRegion, SearchStore, SecretKey, SecretKeyOptional,
             SecretKeyValue, SqliteStore,
         },
     },
@@ -155,10 +155,6 @@ pub async fn build_data_store(typ: &str, path: &str) -> DataStore {
             path: format!("{path}/sqlite.db"),
             ..Default::default()
         }),
-        DataStoreType::FoundationDb => {
-            crate::utils::containers::ensure_foundationdb().await;
-            DataStore::FoundationDb(FoundationDbStore::default())
-        }
         DataStoreType::PostgreSql => {
             crate::utils::containers::ensure_postgres().await;
             DataStore::PostgreSql(PostgreSqlStore {

@@ -316,7 +316,7 @@ impl RegistrySet for Server {
                     if is_singleton
                         && let Some(object) = self
                             .registry()
-                            .get(ObjectId::new(object_type, Id::singleton()))
+                            .get_replaceable(ObjectId::new(object_type, Id::singleton()))
                             .await
                             .caused_by(trc::location!())?
                     {
@@ -340,9 +340,11 @@ impl RegistrySet for Server {
                     }
                 }
                 for (id, value) in set.update.drain(..) {
+                    // inbuxa: get_replaceable, so a setting saved with a
+                    // backend this server no longer has can be replaced
                     if let Some(object) = self
                         .registry()
-                        .get(ObjectId::new(object_type, id))
+                        .get_replaceable(ObjectId::new(object_type, id))
                         .await
                         .caused_by(trc::location!())?
                     {

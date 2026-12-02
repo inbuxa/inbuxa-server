@@ -169,7 +169,6 @@ pub enum BlobStoreBaseType {
     S3 = 0,
     Azure = 1,
     FileSystem = 2,
-    FoundationDb = 3,
     PostgreSql = 4,
     MySql = 5,
 }
@@ -183,7 +182,6 @@ pub enum BlobStoreType {
     S3 = 2,
     Azure = 3,
     FileSystem = 4,
-    FoundationDb = 5,
     PostgreSql = 6,
     MySql = 7,
 }
@@ -308,7 +306,6 @@ pub enum DataStoreType {
     #[default]
     RocksDb = 0,
     Sqlite = 1,
-    FoundationDb = 2,
     PostgreSql = 3,
     MySql = 4,
 }
@@ -1338,7 +1335,6 @@ pub enum MetricsStoreType {
     #[default]
     Disabled = 0,
     Default = 1,
-    FoundationDb = 2,
     PostgreSql = 3,
     MySql = 4,
 }
@@ -2467,7 +2463,6 @@ pub enum SearchStoreType {
     Default = 0,
     ElasticSearch = 1,
     Meilisearch = 2,
-    FoundationDb = 3,
     PostgreSql = 4,
     MySql = 5,
 }
@@ -3580,7 +3575,6 @@ pub enum TracingStoreType {
     #[default]
     Disabled = 0,
     Default = 1,
-    FoundationDb = 2,
     PostgreSql = 3,
     MySql = 4,
 }

@@ -96,7 +96,6 @@ socket2 = "0.6"
 [features]
 test_mode = []
 dev_mode = []
-foundation = []
 
 [dev-dependencies]
 tokio = { version = "1.53", features = ["full"] }

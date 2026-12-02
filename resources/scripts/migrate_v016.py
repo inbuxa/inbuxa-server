@@ -1273,15 +1273,13 @@ class Converter:
             return self._build_rocksdb(sub)
         if stype == "sqlite":
             return self._build_sqlite(sub)
-        if stype == "foundationdb":
-            return self._build_foundationdb(sub)
         if stype == "postgresql":
             return self._build_postgresql(sub)
         if stype == "mysql":
             return self._build_mysql(sub)
         raise ConvertError(
             f"storage.data points at store {sid!r} of unsupported type {stype!r} "
-            f"(DataStore requires rocksdb/sqlite/foundationdb/postgresql/mysql)"
+            f"(DataStore requires rocksdb/sqlite/postgresql/mysql)"
         )
 
     def _is_same_kv_store_as_data(self, sub: dict[str, str]) -> bool:
@@ -1317,8 +1315,6 @@ class Converter:
             return self._build_azure(sub)
         if stype == "fs":
             return self._build_fs(sub)
-        if stype == "foundationdb":
-            return self._build_foundationdb(sub, for_blob=True)
         if stype == "postgresql":
             return self._build_postgresql(sub, for_blob=True)
         if stype == "mysql":
@@ -1330,12 +1326,12 @@ class Converter:
                 f"storage.blob points at store {sid!r} of type {stype!r}, "
                 f"but v0.16 does not support a separate {stype} blob store. "
                 "Consolidate blob data into the data store, or configure a "
-                "filesystem/s3/azure/foundationdb/postgresql/mysql blob "
+                "filesystem/s3/azure/postgresql/mysql blob "
                 "store and migrate the blobs before running this script."
             )
         raise ConvertError(
             f"storage.blob points at store {sid!r} of unsupported type "
-            f"{stype!r} (BlobStore requires s3/azure/fs/foundationdb/"
+            f"{stype!r} (BlobStore requires s3/azure/fs/"
             "postgresql/mysql, or rocksdb/sqlite sharing the data store path)"
         )
 
@@ -1378,8 +1374,6 @@ class Converter:
             return self._build_elasticsearch(sub)
         if stype == "meilisearch":
             return self._build_meilisearch(sub)
-        if stype == "foundationdb":
-            return self._build_foundationdb(sub, for_search=True)
         if stype == "postgresql":
             return self._build_postgresql(sub, for_search=True)
         if stype == "mysql":
@@ -1391,13 +1385,13 @@ class Converter:
                 f"storage.fts points at store {sid!r} of type {stype!r}, "
                 f"but v0.16 does not support a separate {stype} search "
                 "store. Consolidate the full-text index into the data store, "
-                "or configure an elasticsearch/meilisearch/foundationdb/"
+                "or configure an elasticsearch/meilisearch/"
                 "postgresql/mysql search store before running this script."
             )
         raise ConvertError(
             f"storage.fts points at store {sid!r} of unsupported type "
             f"{stype!r} (SearchStore requires elasticsearch/meilisearch/"
-            "foundationdb/postgresql/mysql, or rocksdb/sqlite sharing the "
+            "postgresql/mysql, or rocksdb/sqlite sharing the "
             "data store path)"
         )
 
@@ -1422,8 +1416,6 @@ class Converter:
             )
         sub = stores[sid]
         stype = sub.get("type", "").strip().lower()
-        if stype == "foundationdb":
-            return self._build_foundationdb(sub)
         if stype == "postgresql":
             return self._build_postgresql(sub)
         if stype == "mysql":
@@ -1435,11 +1427,11 @@ class Converter:
                 f"{store_key} points at store {sid!r} of type {stype!r}, "
                 f"but v0.16 does not support a separate {stype} {role} "
                 "store. Point this setting at the data store, or configure "
-                "a foundationdb/postgresql/mysql store."
+                "a postgresql/mysql store."
             )
         raise ConvertError(
             f"{store_key} points at store {sid!r} of unsupported type "
-            f"{stype!r} ({role} store requires foundationdb/postgresql/"
+            f"{stype!r} ({role} store requires postgresql/"
             "mysql, or rocksdb/sqlite sharing the data store path)"
         )
 
@@ -1480,34 +1472,6 @@ class Converter:
         pw = parse_int(sub.get("pool.workers"))
         if pw is not None:
             body["poolWorkers"] = pw
-        return body
-
-    def _build_foundationdb(
-        self,
-        sub: dict[str, str],
-        *,
-        for_blob: bool = False,
-        for_search: bool = False,
-    ) -> dict[str, Any]:
-        body: dict[str, Any] = {"@type": "FoundationDb"}
-        cf = sub.get("cluster-file", "").strip()
-        if cf:
-            body["clusterFile"] = cf
-        dc = sub.get("ids.datacenter", "").strip()
-        if dc:
-            body["datacenterId"] = dc
-        mid = sub.get("ids.machine", "").strip()
-        if mid:
-            body["machineId"] = mid
-        trd = parse_duration_ms(sub.get("transaction.max-retry-delay"))
-        if trd is not None:
-            body["transactionRetryDelay"] = trd
-        trl = parse_int(sub.get("transaction.retry-limit"))
-        if trl is not None:
-            body["transactionRetryLimit"] = trl
-        tt = parse_duration_ms(sub.get("transaction.timeout"))
-        if tt is not None:
-            body["transactionTimeout"] = tt
         return body
 
     def _build_sql_common(self, sub: dict[str, str]) -> dict[str, Any]:

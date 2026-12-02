@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{
@@ -41,7 +43,7 @@ pub(crate) struct TermIndexBuilder {
 }
 
 impl TermIndexBuilder {
-    pub fn build(document: IndexDocument, truncate_at: usize) -> Self {
+    pub fn build(document: IndexDocument) -> Self {
         let mut terms: CheekyBTreeMap<u32> = CheekyBTreeMap::new();
         let mut fields: Vec<SearchIndexField> = Vec::new();
         let mut account_id = None;
@@ -79,12 +81,7 @@ impl TermIndexBuilder {
             let field = match value {
                 SearchValue::Text { value, language } => {
                     if field.is_text() {
-                        let value = if truncate_at > 0 && value.len() > truncate_at {
-                            let pos = value.floor_char_boundary(truncate_at);
-                            &value[..pos]
-                        } else {
-                            &value
-                        };
+                        let value = value.as_str();
 
                         match language {
                             Language::Unknown => {

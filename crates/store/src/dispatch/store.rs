@@ -24,8 +24,6 @@ impl Store {
         match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.get_value(key).await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.get_value(key).await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.get_value(key).await,
             #[cfg(feature = "mysql")]
@@ -134,8 +132,6 @@ impl Store {
         match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.key_exists(key).await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.key_exists(key).await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.key_exists(key).await,
             #[cfg(feature = "mysql")]
@@ -172,8 +168,6 @@ impl Store {
         let result = match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.iterate(params, cb).await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.iterate(params, cb).await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.iterate(params, cb).await,
             #[cfg(feature = "mysql")]
@@ -232,8 +226,6 @@ impl Store {
         match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.get_counter(key).await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.get_counter(key).await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.get_counter(key).await,
             #[cfg(feature = "mysql")]
@@ -303,8 +295,6 @@ impl Store {
         let result = match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.write(batch).await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.write(batch).await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.write(batch).await,
             #[cfg(feature = "mysql")]
@@ -357,8 +347,6 @@ impl Store {
         match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.purge_store().await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.purge_store().await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.purge_store().await,
             #[cfg(feature = "mysql")]
@@ -419,8 +407,6 @@ impl Store {
         match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.delete_range(from, to).await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.delete_range(from, to).await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.delete_range(from, to).await,
             #[cfg(feature = "mysql")]
@@ -554,13 +540,6 @@ impl Store {
                 crate::sql_backend!(&store.primary, db => db.create_storage_tables().await)
             }
             _ => Ok(()),
-        }
-    }
-
-    pub fn invalidate_read_snapshot(&self) {
-        #[cfg(feature = "foundation")]
-        if let Self::FoundationDb(store) = self {
-            store.invalidate_read_snapshot();
         }
     }
 }

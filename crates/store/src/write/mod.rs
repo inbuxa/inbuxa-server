@@ -88,20 +88,10 @@ pub struct ChangeId {
     pub change_id: u64,
 }
 
-#[cfg(any(
-    feature = "rocks",
-    feature = "postgres",
-    feature = "mysql",
-    feature = "foundation"
-))]
+#[cfg(any(feature = "rocks", feature = "postgres", feature = "mysql"))]
 pub(crate) use commit_limits::{MAX_COMMIT_ATTEMPTS, MAX_COMMIT_TIME};
 
-#[cfg(any(
-    feature = "rocks",
-    feature = "postgres",
-    feature = "mysql",
-    feature = "foundation"
-))]
+#[cfg(any(feature = "rocks", feature = "postgres", feature = "mysql"))]
 mod commit_limits {
     use std::time::Duration;
 

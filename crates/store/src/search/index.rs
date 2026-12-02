@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{
@@ -22,8 +24,6 @@ use utils::cheeky_hash::CheekyHash;
 
 impl Store {
     pub(crate) async fn index(&self, documents: Vec<IndexDocument>) -> trc::Result<()> {
-        let truncate_at = if self.is_foundationdb() { 1_048_576 } else { 0 };
-
         for document in documents {
             let mut batch = BatchBuilder::new();
             let index = document.index;
@@ -65,7 +65,7 @@ impl Store {
                 }
             }
 
-            let term_index_builder = TermIndexBuilder::build(document, truncate_at);
+            let term_index_builder = TermIndexBuilder::build(document);
             if let Some(old_term_index) = old_term_index {
                 let old_term_index = old_term_index
                     .unarchive::<TermIndex>()

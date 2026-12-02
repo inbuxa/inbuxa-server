@@ -39,7 +39,6 @@ afterwards (`features/blob-store-cleanup.md`).
   - S3: the region or endpoint, the bucket and the key prefix;
   - Azure: the storage account, the container and the key prefix;
   - PostgreSQL or MySQL: the host, port and database;
-  - FoundationDB: the cluster file;
   - a sharded set is one place. The set moves blobs between its members
     itself (scale-out spec, ST-16 to ST-22).
 - **BM-2.** At start-up, a node compares where its blob store is (BM-1)

@@ -508,7 +508,7 @@ pub fn spawn_mark_watch(inner: Arc<Inner>) {
 
 /// Step 1 → 2 (SL-11): on SQL, each counter's expiry moves from its marker
 /// in `m` into its own row, and the marker goes. Other keys in `m` stay.
-/// RocksDB and FoundationDB keep the marker form, so nothing changes there.
+/// RocksDB keeps the marker form, so nothing changes there.
 async fn counters_keep_expiry(server: &Server) -> trc::Result<u64> {
     let mut stores = Vec::new();
     let mut pending = vec![server.in_memory_store().clone()];

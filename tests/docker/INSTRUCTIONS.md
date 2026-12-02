@@ -18,7 +18,6 @@ Wait ~30 seconds for all services to initialize (Keycloak takes the longest).
 |----------------|-------------------|-----------------|--------------------------------------------|
 | PostgreSQL     | localhost         | 5432            | `stalwart` / `stalwart`, db: `stalwart`    |
 | MySQL          | localhost         | 3306            | `stalwart` / `stalwart`, db: `stalwart`    |
-| FoundationDB   | localhost         | 4500            | Cluster file from container                |
 | Redis          | localhost         | 6379            | No auth                                    |
 | OpenSearch     | localhost         | 9200            | No auth, security plugin disabled          |
 | Meilisearch    | localhost         | 7700            | Master key: `stalwart-master-key`          |
@@ -211,9 +210,6 @@ docker compose logs -f keycloak
 
 # Restart everything fresh
 docker compose down && docker compose up -d
-
-# Check FoundationDB status
-docker compose exec foundationdb fdbcli --exec "status"
 
 # Verify TSIG key is loaded
 docker compose exec powerdns pdnsutil list-tsig-keys
