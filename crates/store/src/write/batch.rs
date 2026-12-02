@@ -620,8 +620,6 @@ impl CommitPointIterator {
     }
 }
 
-impl Batch<'_> {}
-
 impl Default for BatchBuilder {
     fn default() -> Self {
         Self::new()

@@ -425,8 +425,6 @@ impl Account {
     }
 }
 
-impl JmapResponse {}
-
 pub trait UnwrapRegistryId {
     fn unwrap_id(self, location: &str) -> Id;
 }

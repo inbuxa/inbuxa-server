@@ -39,8 +39,6 @@ pub struct HttpMessage {
     pub body: Option<Vec<u8>>,
 }
 
-impl HttpMessage {}
-
 pub async fn spawn_mock_http_server(
     test: &TestServer,
     handler: HttpRequestHandler,
