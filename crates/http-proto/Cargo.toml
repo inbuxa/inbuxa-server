@@ -18,10 +18,5 @@ compact_str = "0.10.0"
 
 [dev-dependencies]
 
-[features]
-test_mode = []
-dev_mode = []
-enterprise = []
-
 [lints]
 workspace = true

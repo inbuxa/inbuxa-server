@@ -16,9 +16,6 @@ hashify = "0.2.9"
 rand = "0.10.2"
 rkyv = { version = "0.8.18", features = ["little_endian"] }
 
-[features]
-test_mode = []
-
 [dev-dependencies]
 
 [lints]

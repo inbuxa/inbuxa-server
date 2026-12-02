@@ -51,7 +51,6 @@ mail-auth = { version = "0.13", features = ["rkyv", "test"] }
 
 [features]
 test_mode = ["mail-auth/test"]
-enterprise = []
 
 #[[bench]]
 #name = "hash"

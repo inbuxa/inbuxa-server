@@ -19,8 +19,6 @@ nats = ["async-nats", "futures"]
 zenoh = ["dep:zenoh"]
 kafka = ["rdkafka"]
 redis = ["dep:redis", "futures", "store/redis"]
-enterprise = []
-test_mode = []
 
 [lints]
 workspace = true
