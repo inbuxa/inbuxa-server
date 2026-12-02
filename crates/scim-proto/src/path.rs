@@ -94,6 +94,9 @@ mod tests {
             "a[b eq 1]x",
             "1a",
             "a.b[c eq 1]",
+            "abc\u{e9}",
+            "a\u{e9}\u{e9}",
+            "abc\u{e9}[value eq \"x\"]",
         ] {
             assert!(PatchPath::parse(text).is_err(), "{text}");
         }

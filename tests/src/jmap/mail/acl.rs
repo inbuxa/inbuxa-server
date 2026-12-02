@@ -469,6 +469,23 @@ pub async fn test(test: &TestServer) {
         .unwrap()
         .take_id();
 
+    // inbuxa: creating a sub-mailbox doesn't let John decide who has it,
+    // without the right to share its parent
+    let response = john
+        .jmap_method_call(
+            "Mailbox/set",
+            json!({"accountId": jane.id_string(), "create": {"c": {
+                "name": "John's shared mailbox", "parentId": inbox_id,
+                "shareWith": {bill.id_string(): {"mayReadItems": true,
+                    "mayAddItems": true}}}}}),
+        )
+        .await
+        .0;
+    assert_eq!(
+        response["methodResponses"][0][1]["notCreated"]["c"]["type"], "forbidden",
+        "a sub-mailbox was shared without the Share right on its parent: {response}"
+    );
+
     // Try renaming a mailbox
     assert_forbidden(
         john_client
@@ -485,6 +502,21 @@ pub async fn test(test: &TestServer) {
         .mailbox_rename(&mailbox_id, "John's private mailbox")
         .await
         .unwrap();
+
+    // inbuxa: renaming is not sharing, nor through a shareWith patch path
+    let response = john
+        .jmap_method_call(
+            "Mailbox/set",
+            json!({"accountId": jane.id_string(), "update": {mailbox_id.as_str(): {
+                format!("shareWith/{}", bill.id_string()): {"mayReadItems": true}}}}),
+        )
+        .await
+        .0;
+    assert_eq!(
+        response["methodResponses"][0][1]["notUpdated"][mailbox_id.as_str()]["type"],
+        "forbidden",
+        "a mailbox was shared on without the Share right: {response}"
+    );
 
     // Try moving a message
     assert_forbidden(
@@ -618,6 +650,31 @@ pub async fn test(test: &TestServer) {
         .mailbox_update_acl(&inbox_id, bill.id_string(), [ACL::ReadItems])
         .await
         .unwrap();
+
+    // inbuxa: with the right to share the parent, John shares a sub-mailbox
+    // he creates, but with no right he doesn't hold there
+    let response = john
+        .jmap_method_call(
+            "Mailbox/set",
+            json!({"accountId": jane.id_string(), "create": {
+                "beyond": {"name": "Beyond", "parentId": inbox_id,
+                    "shareWith": {bill.id_string(): {"mayReadItems": true, "mayDelete": true}}},
+                "held": {"name": "Held", "parentId": inbox_id,
+                    "shareWith": {bill.id_string(): {"mayReadItems": true}}}}}),
+        )
+        .await
+        .0;
+    assert_eq!(
+        response["methodResponses"][0][1]["notCreated"]["beyond"]["type"], "forbidden",
+        "a sub-mailbox was shared with a right its creator doesn't hold: {response}"
+    );
+    let held_id = response["methodResponses"][0][1]["created"]["held"]["id"]
+        .as_str()
+        .unwrap_or_else(|| {
+            panic!("a sub-mailbox couldn't be shared with the Share right: {response}")
+        })
+        .to_string();
+    jane_client.mailbox_destroy(&held_id, true).await.unwrap();
     assert_eq!(
         bill_client
             .set_default_account_id(jane.id_string())
@@ -815,6 +872,93 @@ pub async fn test(test: &TestServer) {
             .email_get(&email_id, [Property::Subject].into())
             .await,
     );
+
+    // inbuxa: destroying a message takes it out of every mailbox it is in,
+    // so a sharee needs RemoveItems on each of them, not on one
+    let jane_client = jane_client.set_default_account_id(jane.id_string());
+    let team_id = jane_client
+        .mailbox_create("Team", None::<&str>, Role::None)
+        .await
+        .unwrap()
+        .take_id();
+    let private_id = jane_client
+        .mailbox_create("Private", None::<&str>, Role::None)
+        .await
+        .unwrap()
+        .take_id();
+    let both_id = jane_client
+        .email_import(
+            concat!(
+                "From: acl_test@example.com\r\n",
+                "To: jane.smith@example.com\r\n",
+                "Subject: In Team and Private\r\n",
+                "\r\n",
+                "Filed in two mailboxes.",
+            )
+            .as_bytes()
+            .to_vec(),
+            [&team_id, &private_id],
+            None::<Vec<&str>>,
+            None,
+        )
+        .await
+        .unwrap()
+        .take_id();
+    jane_client
+        .mailbox_update_acl(
+            &team_id,
+            john.id_string(),
+            [ACL::ReadItems, ACL::RemoveItems],
+        )
+        .await
+        .unwrap();
+    assert_forbidden(
+        john_client
+            .set_default_account_id(jane.id_string())
+            .email_destroy(&both_id)
+            .await,
+    );
+    let mut mailbox_ids = jane_client
+        .email_get(&both_id, [Property::MailboxIds].into())
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("a sharee deleted mail from a mailbox it may not remove from"))
+        .mailbox_ids()
+        .iter()
+        .map(|id| id.to_string())
+        .collect::<Vec<_>>();
+    mailbox_ids.sort();
+    let mut expected = vec![team_id.clone(), private_id.clone()];
+    expected.sort();
+    assert_eq!(mailbox_ids, expected);
+    jane_client
+        .mailbox_update_acl(
+            &private_id,
+            john.id_string(),
+            [ACL::ReadItems, ACL::RemoveItems],
+        )
+        .await
+        .unwrap();
+    john_client
+        .set_default_account_id(jane.id_string())
+        .email_destroy(&both_id)
+        .await
+        .unwrap();
+    assert!(
+        jane_client
+            .email_get(&both_id, [Property::MailboxIds].into())
+            .await
+            .unwrap()
+            .is_none(),
+        "with RemoveItems on every mailbox, the sharee couldn't delete the message"
+    );
+    for mailbox_id in [&team_id, &private_id] {
+        jane_client
+            .mailbox_update_acl(mailbox_id, john.id_string(), [])
+            .await
+            .unwrap();
+        jane_client.mailbox_destroy(mailbox_id, true).await.unwrap();
+    }
 
     // Destroy test account data
     for account in [john, bill, jane, sales] {

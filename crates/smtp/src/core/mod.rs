@@ -122,6 +122,8 @@ pub struct SessionData {
     // addresses on one of our domains; no account has them, so DATA drops
     // them once any report in the message has been read
     pub report_only_rcpts: Vec<String>,
+    // inbuxa: keeps sign-in credentials out of the raw input events
+    pub raw_input: trc::redact::RawInputMask,
 }
 
 /// inbuxa: RL-23: what a relay saw of the session it took a message in.
@@ -230,6 +232,7 @@ impl SessionData {
             access_token: None,
             relayed: None,
             report_only_rcpts: Vec::new(),
+            raw_input: Default::default(),
         }
     }
 }
@@ -363,6 +366,7 @@ impl SessionData {
             access_token: None,
             relayed: None,
             report_only_rcpts: Vec::new(),
+            raw_input: Default::default(),
         }
     }
 }

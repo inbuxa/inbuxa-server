@@ -167,9 +167,13 @@ impl OpenIdDirectory {
             http.get(&discovery_url)
                 .send()
                 .await
-                .map_err(|e| OidcError::Network(format!("Discovery fetch failed: {e}")))?
+                .map_err(|e| {
+                    OidcError::Network(format!("Discovery fetch failed: {}", e.without_url()))
+                })?
                 .error_for_status()
-                .map_err(|e| OidcError::Provider(format!("Discovery HTTP error: {e}")))?,
+                .map_err(|e| {
+                    OidcError::Provider(format!("Discovery HTTP error: {}", e.without_url()))
+                })?,
             "Discovery",
         )
         .await?;

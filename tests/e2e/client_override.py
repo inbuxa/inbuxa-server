@@ -11,12 +11,15 @@ attacker's redirect URI would hand an administrator's code to the attacker.
 This boots the debug binary and checks that:
 - in bootstrap mode, the recovery administrator still signs in through an
   unregistered client, as the setup wizard needs;
+- setup runs once: until the restart, it can't be run a second time;
 - after setup, an administrator gets no code for an unregistered client, nor
   for a registered one with a redirect URI it didn't register, while the
   registered client and URI still work end to end;
 - a device code an administrator approves for an unregistered client can't be
   exchanged for a token;
-- in recovery mode, the bypass is back for the recovery administrator.
+- in recovery mode, the bypass is back for the recovery administrator;
+- a token issued to the recovery administrator in recovery mode works there,
+  and stops working, refresh included, once the server runs normally again.
 
 Passwords are generated into files under target/e2e and never printed.
 Everything is removed afterwards unless KEEP=1.
@@ -152,6 +155,28 @@ def phished(user, password, client_id, redirect_uri):
     return status == 200 and "access_token" in body, f"code issued, exchange {status}"
 
 
+def tokens(user, password, client_id, redirect_uri):
+    """The access and refresh tokens a sign-in through this client ends in."""
+    verifier, challenge = pkce()
+    answer = sign_in(user, password, client_id, redirect_uri, challenge)
+    if answer.get("type") != "authenticated":
+        return {}
+    status, body = exchange(client_id, answer["client_code"], redirect_uri, verifier)
+    return body if status == 200 else {}
+
+
+def bearer_status(access_token):
+    status, _ = request("/jmap/session", authorization=f"Bearer {access_token}")
+    return status
+
+
+def refresh_status(client_id, refresh_token):
+    status, raw = request("/auth/token", "POST", urllib.parse.urlencode({
+        "grant_type": "refresh_token", "client_id": client_id,
+        "refresh_token": refresh_token}).encode(), "application/x-www-form-urlencoded")
+    return status, "access_token" in json.loads(raw or b"{}")
+
+
 def main():
     stop()
     for sub in ("etc-override", "data-override"):
@@ -176,6 +201,15 @@ def main():
     if not updated:
         sys.exit(json.dumps(res))
     admin, admin_pw = updated["username"], secret_file("override-admin", updated["secret"])
+
+    # Setup runs once: until the restart, the bootstrap credential can't run
+    # it again, for another administrator or another data store.
+    res = jmap("admin", recovery, [["x:Bootstrap/set", {"update": {singleton: {
+        "serverHostname": "mail.override.test", "defaultDomain": "again.override.test",
+        "requestTlsCertificate": False}}}, "0"]])
+    again = res[0][1].get("updated") or {}
+    check(singleton not in again, f"bootstrap can't be run a second time ({res[0][0]}: "
+          f"{'updated' if singleton in again else res[0][1].get('notUpdated', {}).get(singleton, res[0][1])})")
 
     # After setup: no bypass for an administrator.
     restart()
@@ -207,6 +241,20 @@ def main():
     restart({"INBUXA_RECOVERY_MODE": "1", "INBUXA_RECOVERY_ADMIN": f"admin:{recovery}"})
     got, how = phished("admin", recovery, "recovery-tool", EVIL)
     check(got, f"recovery mode: the recovery administrator signs in through an unregistered client ({how})")
+
+    # A token the recovery administrator gets in recovery mode works there,
+    # and is no credential once the server runs normally again.
+    issued = tokens("admin", recovery, "recovery-tool", f"{HTTP}/cb")
+    check("access_token" in issued, "recovery mode: the recovery administrator gets a token")
+    if "access_token" in issued:
+        status = bearer_status(issued["access_token"])
+        check(status == 200, f"recovery mode: the recovery administrator's token works ({status})")
+        restart()
+        status = bearer_status(issued["access_token"])
+        check(status == 401, f"after recovery mode: the recovery administrator's token is refused ({status})")
+        if "refresh_token" in issued:
+            status, renewed = refresh_status("recovery-tool", issued["refresh_token"])
+            check(not renewed, f"after recovery mode: its refresh token renews nothing ({status})")
 
     if os.environ.get("KEEP") != "1":
         stop()

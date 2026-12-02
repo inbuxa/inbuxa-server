@@ -134,7 +134,7 @@ pub async fn get(
     // LH-14: the holds on one account, whether it's live or deleted and kept
     if let Some(account) = request.arguments.covering_account.take() {
         let account_id = account.document_id();
-        let covering = match server.member_of(account_id).await {
+        let covering = match server.member_of(account_id).await? {
             Some(member) => hold::covering(data, &member).await?,
             None => match inbuxa_features::undelete::data::kept_account(data, account_id).await? {
                 Some(kept) => {

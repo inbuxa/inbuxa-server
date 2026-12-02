@@ -395,7 +395,7 @@ pub(crate) async fn http_request(
                 PushSubscription(PushSubscriptionEvent::Error),
                 Details = "HTTP POST failed",
                 Url = details.url.to_string(),
-                Reason = err.to_string()
+                Reason = err.without_url().to_string()
             );
 
             PushDelivery::Retry

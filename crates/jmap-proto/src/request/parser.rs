@@ -42,15 +42,33 @@ impl<'x> Request<'x> {
                 Err(err) if !is_json(json) => {
                     Err(trc::JmapEvent::NotJson.into_err().details(err.to_string()))
                 }
+                // inbuxa: refused, and logged, with why it failed, never the
+                // request itself
                 Err(err) => Err(trc::JmapEvent::NotRequest
                     .into_err()
-                    .reason(err.to_string())
-                    .details(String::from_utf8_lossy(json).into_owned())),
+                    .details(parse_error_details(err))),
             }
         } else {
             Err(trc::LimitEvent::SizeRequest.into_err())
         }
     }
+}
+
+/// inbuxa: why a request failed to parse, as the error the client is sent
+/// and the server logs. Cut short: the parser's error quotes a value of the
+/// wrong type in full, and that value can be a password or a whole message.
+pub(crate) fn parse_error_details(err: impl Display) -> String {
+    const MAX_LEN: usize = 256;
+    let mut text = err.to_string();
+    if text.len() > MAX_LEN {
+        let mut end = MAX_LEN;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push_str("...");
+    }
+    text
 }
 
 /// inbuxa: whether the bytes are a JSON value of any shape.
@@ -1519,6 +1537,38 @@ mod tests {
             *err.as_ref(),
             trc::EventType::Jmap(trc::JmapEvent::UnknownCapability)
         );
+    }
+
+    // inbuxa: a request that fails to parse is refused with why, and never
+    // copied whole into the error the client gets and the server logs
+    #[test]
+    fn a_request_that_fails_to_parse_is_not_echoed() {
+        let long = "Leaked-".repeat(10_000);
+        for body in [
+            r#"{"methodCalls": 1, "password": "Leaked"}"#.to_string(),
+            format!(
+                r#"{{"using": ["urn:ietf:params:jmap:core"], "methodCalls": [], "createdIds": "{long}"}}"#
+            ),
+        ] {
+            let err = Request::parse(body.as_bytes(), 10, 1 << 20).unwrap_err();
+            assert_eq!(
+                *err.as_ref(),
+                trc::EventType::Jmap(trc::JmapEvent::NotRequest)
+            );
+            let details = err.value_as_str(trc::Key::Details).unwrap();
+            assert!(details.contains("invalid type"), "{details}");
+            assert!(!details.contains("\"Leaked\""), "{details}");
+            assert!(details.len() <= 300, "{} bytes", details.len());
+            let logged = format!("{err:?}");
+            assert!(logged.len() <= 600, "{} bytes logged", logged.len());
+        }
+
+        let message = format!(r#"{{"@type": "Request", "using": [], "methodCalls": "{long}"}}"#);
+        let err =
+            crate::request::websocket::WebSocketMessage::parse(message.as_bytes(), 10, 1 << 20)
+                .unwrap_err();
+        let details = err.value_as_str(trc::Key::Details).unwrap();
+        assert!(details.len() <= 400, "{} bytes", details.len());
     }
 
     // inbuxa: a body that isn't JSON is notJSON, JSON of the wrong shape

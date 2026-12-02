@@ -274,7 +274,7 @@ async fn accounts(server: &Server, hold: &Hold, asked: &[u32]) -> trc::Result<Ve
         .caused_by(trc::location!())?
     {
         let account_id = id.document_id();
-        if let Some(member) = server.member_of(account_id).await
+        if let Some(member) = server.member_of(account_id).await?
             && hold.scope.covers(&member)
         {
             covered.push(account_id);

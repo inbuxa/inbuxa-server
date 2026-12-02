@@ -22,7 +22,7 @@ use smtp_proto::{
     *,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
-use trc::{NetworkEvent, SecurityEvent, SmtpEvent};
+use trc::{EventType, NetworkEvent, SecurityEvent, SmtpEvent};
 
 use crate::core::{Session, State};
 use crate::inbound::rcpt::rcpt_line_names_postmaster;
@@ -634,13 +634,24 @@ impl<T: AsyncWrite + AsyncRead + Unpin> Session<T> {
     pub async fn read(&mut self, bytes: &mut [u8]) -> Result<usize, ()> {
         match self.stream.read(bytes).await {
             Ok(len) => {
-                trc::event!(
-                    Smtp(SmtpEvent::RawInput),
-                    SpanId = self.data.session_id,
-                    Size = len,
-                    Contents =
-                        String::from_utf8_lossy(bytes.get(0..len).unwrap_or_default()).into_owned(),
-                );
+                // inbuxa: without the credentials of AUTH and the SASL
+                // responses that follow it
+                if let Some(contents) = self.data.raw_input.contents(
+                    EventType::Smtp(SmtpEvent::RawInput),
+                    bytes.get(0..len).unwrap_or_default(),
+                    matches!(self.state, State::Sasl(_)),
+                ) {
+                    trc::event!(
+                        Smtp(SmtpEvent::RawInput),
+                        SpanId = self.data.session_id,
+                        Size = len,
+                        Contents = match contents {
+                            trc::Value::Bytes(bytes) =>
+                                trc::Value::String(String::from_utf8_lossy(&bytes).as_ref().into()),
+                            contents => contents,
+                        },
+                    );
+                }
 
                 Ok(len)
             }

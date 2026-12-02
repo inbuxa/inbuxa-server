@@ -10,7 +10,7 @@
 
 use common::{
     Server,
-    auth::AccessToken,
+    auth::{AccessToken, RECOVERY_ADMIN_ID},
     ipc::{BroadcastEvent, PushEvent},
 };
 use email::inbuxa_lock::apply_grants;
@@ -99,6 +99,36 @@ async fn assert_reach(
                 "That account holds permissions you don't have: {names}."
             ))
         }))
+}
+
+/// Whether the caller may change or end this lock (AL-12): a lock a server
+/// administrator placed is a server administrator's to change or end.
+/// Otherwise a tenant administrator could undo it, and with a new password
+/// reach the mail it was placed to keep from them. A shared mailbox is the
+/// tenant's to run, whoever set it up.
+async fn assert_placer_in_reach(
+    server: &Server,
+    access_token: &AccessToken,
+    lock: &Lock,
+) -> trc::Result<Result<(), SetError<P>>> {
+    if !lock.kind.is_lock() || access_token.tenant_id().is_none() {
+        return Ok(Ok(()));
+    }
+    let server_level = match lock.locked_by_id {
+        Some(RECOVERY_ADMIN_ID) | None => true,
+        Some(placer) => server
+            .try_account(placer)
+            .await?
+            // A placer since deleted no longer says where the lock came from
+            .is_some_and(|account| account.id_tenant.is_none()),
+    };
+    Ok(if server_level {
+        Err(SetError::forbidden().with_description(
+            "A server administrator placed this lock. Only a server administrator can change or end it.",
+        ))
+    } else {
+        Ok(())
+    })
 }
 
 /// Reads and checks the delegates asked for (AL-5, AL-6, AL-8).
@@ -436,6 +466,10 @@ pub async fn set(
             response.not_updated.append(id, SetError::not_found());
             continue;
         };
+        if let Err(error) = assert_placer_in_reach(server, access_token, &current).await? {
+            response.not_updated.append(id, error);
+            continue;
+        }
         if current.kind.is_lock() && reason_of(arguments.reason.as_deref()).is_none() {
             response.not_updated.append(id, reason_required());
             continue;
@@ -495,6 +529,10 @@ pub async fn set(
             response.not_destroyed.append(id, SetError::not_found());
             continue;
         };
+        if let Err(error) = assert_placer_in_reach(server, access_token, &current).await? {
+            response.not_destroyed.append(id, error);
+            continue;
+        }
         if current.kind.is_lock() && reason_of(arguments.reason.as_deref()).is_none() {
             response.not_destroyed.append(id, reason_required());
             continue;

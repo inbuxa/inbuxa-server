@@ -92,22 +92,42 @@ fn new_blob_id() -> String {
     id
 }
 
+/// Sources (IPv6 by /64) counted at once. Past it a new source shares one
+/// count with every other source that didn't fit, until the minute turns:
+/// the map stays bounded and those sources stay throttled.
+const MAX_HANDSHAKE_SOURCES: usize = 10_000;
+
 #[derive(Default)]
 struct Handshakes {
     ips: HashMap<IpAddr, (u64, u32)>,
+    /// The minute the map was last pruned, so a full map is scanned once a minute.
+    pruned: Option<u64>,
+    /// The shared count for sources that didn't fit.
+    overflow: (u64, u32),
 }
 
 impl Handshakes {
     fn allow(&mut self, ip: IpAddr, now: u64) -> bool {
         let minute = now / 60;
-        if self.ips.len() > 10_000 {
-            self.ips.retain(|_, (m, _)| *m == minute);
+        // Counted as the SMTP door counts a sender: an IPv6 address by its /64
+        let source = crate::app::sender(ip);
+        if !self.ips.contains_key(&source) && self.ips.len() >= MAX_HANDSHAKE_SOURCES {
+            if self.pruned != Some(minute) {
+                self.pruned = Some(minute);
+                self.ips.retain(|_, (m, _)| *m == minute);
+            }
+            if self.ips.len() >= MAX_HANDSHAKE_SOURCES {
+                return Self::count(&mut self.overflow, minute);
+            }
         }
-        let entry = self.ips.entry(ip).or_insert((minute, 0));
+        Self::count(self.ips.entry(source).or_insert((minute, 0)), minute)
+    }
+
+    fn count(entry: &mut (u64, u32), minute: u64) -> bool {
         if entry.0 != minute {
             *entry = (minute, 0);
         }
-        entry.1 += 1;
+        entry.1 = entry.1.saturating_add(1);
         entry.1 <= HANDSHAKES_PER_MINUTE
     }
 }
@@ -601,4 +621,46 @@ where
 {
     let text = serde_json::to_string(frame).expect("frame serializes");
     sink.send(Message::Text(text.into())).await.map_err(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HANDSHAKES_PER_MINUTE, Handshakes, MAX_HANDSHAKE_SOURCES};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    #[test]
+    fn one_ipv6_64_is_one_source() {
+        let mut h = Handshakes::default();
+        let net = 0x2001_0db8_0000_0001_u128 << 64;
+        for i in 0..HANDSHAKES_PER_MINUTE as u128 {
+            assert!(h.allow(IpAddr::V6(Ipv6Addr::from(net | (i + 1))), 0));
+        }
+        // A fresh address in the same /64 is over the limit; another /64 isn't
+        assert!(!h.allow(IpAddr::V6(Ipv6Addr::from(net | 0xffff)), 30));
+        assert!(h.allow(IpAddr::V6(Ipv6Addr::from(net + (1 << 64) + 1)), 30));
+        // The next minute starts again
+        assert!(h.allow(IpAddr::V6(Ipv6Addr::from(net | 0xffff)), 60));
+        assert_eq!(h.ips.len(), 2);
+    }
+
+    #[test]
+    fn sources_are_bounded() {
+        let mut h = Handshakes::default();
+        let v4 = |i: u32| IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + i));
+        for i in 0..MAX_HANDSHAKE_SOURCES as u32 {
+            assert!(h.allow(v4(i), 0));
+        }
+        // Past the cap new sources share one count, and the map doesn't grow
+        let extra = MAX_HANDSHAKE_SOURCES as u32;
+        for i in 0..HANDSHAKES_PER_MINUTE {
+            assert!(h.allow(v4(extra + i), 0));
+        }
+        assert!(!h.allow(v4(extra + HANDSHAKES_PER_MINUTE), 0));
+        assert_eq!(h.ips.len(), MAX_HANDSHAKE_SOURCES);
+        // A source already counted keeps its own count
+        assert!(h.allow(v4(0), 0));
+        // A new minute forgets the old sources
+        assert!(h.allow(v4(extra), 60));
+        assert_eq!(h.ips.len(), 1);
+    }
 }

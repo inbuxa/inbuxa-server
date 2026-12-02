@@ -24,6 +24,7 @@ test_mode = []
 dev_mode = []
 
 [dev-dependencies]
+tokio = { version = "1.53", features = ["rt", "macros"] }
 
 [lints]
 workspace = true

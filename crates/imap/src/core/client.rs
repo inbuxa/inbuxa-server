@@ -22,12 +22,20 @@ use super::{SelectedMailbox, Session, SessionData, State, gate::OpKind};
 
 impl<T: SessionStream> Session<T> {
     pub async fn ingest(&mut self, bytes: &[u8]) -> SessionResult {
-        trc::event!(
-            Imap(trc::ImapEvent::RawInput),
-            SpanId = self.session_id,
-            Size = bytes.len(),
-            Contents = trc::Value::from_maybe_string(bytes),
-        );
+        // inbuxa: without the credentials of LOGIN, AUTHENTICATE and the
+        // SASL responses that follow it
+        if let Some(contents) = self.raw_input.contents(
+            trc::EventType::Imap(trc::ImapEvent::RawInput),
+            bytes,
+            self.receiver.request.command == Command::Authenticate,
+        ) {
+            trc::event!(
+                Imap(trc::ImapEvent::RawInput),
+                SpanId = self.session_id,
+                Size = bytes.len(),
+                Contents = contents,
+            );
+        }
 
         let mut bytes = bytes.iter();
         let mut requests = Vec::with_capacity(2);

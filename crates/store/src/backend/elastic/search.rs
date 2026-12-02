@@ -56,10 +56,11 @@ impl ElasticSearchStore {
 
         // inbuxa: a bulk request answers 200 even when it rejects some of
         // the documents, so the items are checked one by one
-        let text = response
-            .text()
-            .await
-            .map_err(|err| trc::StoreEvent::ElasticsearchError.reason(err))?;
+        let text = response.text().await.map_err(|err| {
+            trc::StoreEvent::ElasticsearchError
+                .into_err()
+                .http_reason(err)
+        })?;
         check_bulk_response(&text)
     }
 
@@ -100,10 +101,11 @@ impl ElasticSearchStore {
             )
             .await?;
 
-            let text = response
-                .text()
-                .await
-                .map_err(|err| trc::StoreEvent::ElasticsearchError.reason(err))?;
+            let text = response.text().await.map_err(|err| {
+                trc::StoreEvent::ElasticsearchError
+                    .into_err()
+                    .http_reason(err)
+            })?;
 
             let response = serde_json::from_str::<SearchResponse>(&text).map_err(|err| {
                 trc::StoreEvent::ElasticsearchError
@@ -146,10 +148,11 @@ impl ElasticSearchStore {
         )
         .await?;
 
-        let response_body = response
-            .text()
-            .await
-            .map_err(|err| trc::StoreEvent::ElasticsearchError.reason(err))?;
+        let response_body = response.text().await.map_err(|err| {
+            trc::StoreEvent::ElasticsearchError
+                .into_err()
+                .http_reason(err)
+        })?;
 
         serde_json::from_str::<DeleteByQueryResponse>(&response_body)
             .map(|delete_response| delete_response.deleted)

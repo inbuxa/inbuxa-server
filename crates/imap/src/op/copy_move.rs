@@ -190,6 +190,28 @@ impl<T: SessionStream> SessionData<T> {
                 .id(arguments.tag));
         }
 
+        // inbuxa: AL-6: a delegate below full may move mail within the
+        // account it was delegated, never out of it, which deletes it there,
+        // as EXPUNGE, CLOSE and JMAP refuse
+        if is_move
+            && src_mailbox.id.account_id != dest_mailbox.account_id
+            && self
+                .refresh_access_token()
+                .await
+                .imap_ctx(&arguments.tag, trc::location!())?
+                .delegation(src_mailbox.id.account_id)
+                .is_some_and(|delegation| !delegation.access.may_destroy())
+        {
+            return Err(trc::ImapEvent::Error
+                .into_err()
+                .details(concat!(
+                    "A delegate at this level can move mail within the account, ",
+                    "but not out of it."
+                ))
+                .code(ResponseCode::NoPerm)
+                .id(arguments.tag));
+        }
+
         // Verify that the user can append messages to the destination mailbox.
         let dest_mailbox_id = dest_mailbox.mailbox_id;
         if !self

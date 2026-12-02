@@ -439,7 +439,13 @@ impl Server {
                     let revision_account = hash_account(&account);
                     self.build_access_token(account, account_id, revision, revision_account)
                         .await?
-                } else if account_id == RECOVERY_ADMIN_ID {
+                } else if account_id == RECOVERY_ADMIN_ID
+                    // inbuxa: only while the recovery administrator exists,
+                    // which is in bootstrap and recovery mode (the registry
+                    // drops it otherwise); a token minted for it then is no
+                    // credential once the server runs normally again
+                    && self.registry().recovery_admin().is_some()
+                {
                     AccessTokenInner::new_admin()
                 } else {
                     return Err(trc::SecurityEvent::Unauthorized

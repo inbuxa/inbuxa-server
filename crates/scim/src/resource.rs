@@ -234,7 +234,7 @@ impl Projection {
                     .map(|s| {
                         let s = s.trim();
                         // A fully qualified name keeps only its attribute part
-                        match s.len() > 4 && s[..4].eq_ignore_ascii_case("urn:") {
+                        match scim_proto::has_urn_prefix(s) {
                             true => s.rsplit(':').next().unwrap_or(s).to_string(),
                             false => s.to_string(),
                         }
@@ -477,5 +477,23 @@ pub async fn dispatch(
             Ok(ScimResponse::empty(204))
         }
         _ => Err(ScimError::not_found("There is no such SCIM endpoint")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Projection;
+
+    #[test]
+    fn projection_survives_multi_byte_characters() {
+        // A multi-byte character across byte 4, where `urn:` is looked for
+        let projection = Projection::parse(Some("abc\u{e9},a\u{e9}\u{e9}"), Some("urn\u{e9}:x"));
+        assert_eq!(projection.attributes, ["abc\u{e9}", "a\u{e9}\u{e9}"]);
+        assert_eq!(projection.excluded, ["urn\u{e9}:x"]);
+        let projection = Projection::parse(
+            Some("URN:ietf:params:scim:schemas:core:2.0:User:userName"),
+            None,
+        );
+        assert_eq!(projection.attributes, ["userName"]);
     }
 }
