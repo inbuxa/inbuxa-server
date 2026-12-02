@@ -15,6 +15,88 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.53] - 2026-12-02
+
+27.1-rc.52 with the rest of the 27.1 freeze review's fixes. Three store
+and coordinator back ends that were never in the shipped build are gone.
+
+### Removed
+- The FoundationDB store and the Kafka and Zenoh coordinators. None was
+  in the shipped feature set; each built only with its own Cargo feature.
+  (#768)
+- Dependencies nothing used, dead code in our own and inherited crates,
+  and duplicate crate versions where one version serves. (#694, #766,
+  #768, #771, #772, #774)
+
+### Changed
+- RocksDB keeps at most 4 MB of memtable history per column family. (#757,
+  #761)
+- Spam filter: at most 50 link domains are looked up per message. (#733)
+- Logs, live tracing and every telemetry output leave out HTTP bodies and
+  mask credentials: sign-in commands, bearer values, webhook, feed and
+  header secrets, URL query strings, DNS provider and Azure SAS secrets,
+  and NATS addresses in `--check`. (#776)
+- The image's final build is `--locked`. (#692)
+
+### Fixed
+- IMAP: IDLE times out again and finds DONE however it arrives (#677); a
+  FETCH partial range near 4 GiB returns the rest of the message (#723);
+  STATUS adds mailbox sizes up in 64 bits (#722); a delegate below full
+  rights can't MOVE mail out of a locked account (#776).
+- POP3: there is no message 0, deleted messages are neither listed nor
+  counted (#727), STAT adds sizes up in 64 bits (#722), and shutdown says
+  -ERR (#728).
+- ManageSieve: a huge HAVESPACE size no longer wraps into OK (#725), and
+  each command is checked against the state it runs in (#776).
+- JMAP sharing: changing who has a mailbox needs the Share right however
+  the change is sent; a sub-mailbox a sharee creates is shared only as its
+  parent allows; a sharee deletes a message only with the right on all its
+  mailboxes. A malformed request is answered with why, not with the
+  request. (#776)
+- Accounts: a failed account lookup stops a legal-hold delete instead of
+  allowing it; a tenant administrator can't undo a server administrator's
+  lock; a recovery administrator's token ends with recovery mode; the
+  setup bootstrap step runs once. (#776)
+- HTTP: a request body that breaks off part way is not used (#724); an
+  unusable bearer token or content type is an error, not a panic (#709);
+  a gzipped remote list may expand only so far (#690).
+- TLS: wildcard and apex certificates are kept apart. (#688)
+- Calendar: a series starting at 1970-01-01T00:00 is indexed correctly
+  (#755), and dates before 1970 print as real dates (#706).
+- Store: a blob range past the end stops at the end (#684); a directory
+  export that was cut short is refused on import (#740); a failed store
+  migration exits with code 1 (#686); the store console stops at end of
+  input and returns to the prompt after a mistake (#708).
+- Relay: bounces for held mail quote the original headers (#679); a sealed
+  message opens in one pass (#696); held mail ids sort without cloning
+  (#714); the relay link caps HTTP answers and logged error bodies (#710)
+  and counts handshakes per IPv6 /64 with a bounded map (#776).
+- Webhooks wake up for events held behind a delivery in flight (#707). A
+  live tracing stream turns its events off when it ends (#682). The JSON
+  event serializer writes null for a missing array value (#713).
+- Scheduled reports read metric samples once per report (#712), and a CSV
+  cell that starts like a formula is kept as text (#776).
+- An index batch that panics no longer holds its documents back (#731);
+  the daily purge forgets expired IP bans in memory too (#737); the audit
+  log pages through its time index (#735); HeldMessage/get caps previews
+  at maxObjectsInGet (#729); cluster broadcast doesn't allocate from
+  lengths a message only claims (#711).
+- No longer panics: SCIM filters, PATCH paths and the attributes parameter
+  with an accented letter; a compressed P-256 web push key; a malformed
+  DTSTART on a deleted event. OIDC fetches a provider's keys at most once
+  per interval for unknown key ids. (#776)
+
+### Before you upgrade
+- 27.1-rc.52 to 27.1-rc.53 rolls like any update, with no store layout
+  step.
+- A secret read from a server file must be a regular file of at most
+  1 MiB. A symbolic link to one still works, so mounted Kubernetes and
+  Docker secrets are unaffected; a directory, a device or a larger file
+  now fails with an error that says so.
+- Built it yourself with FoundationDB, Kafka or Zenoh? Move to another
+  back end first. A setting that still names one fails with an error
+  naming the back end, and the console can replace it.
+
 ## [27.1-rc.52] - 2026-11-30
 
 27.1-rc.51 with security fixes (three high, two medium) from the 27.1
