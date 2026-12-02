@@ -31,6 +31,91 @@ pub struct DnsUpdater {
     pub propagation_delay: Option<Duration>,
     pub ttl: Duration,
     core: Arc<Core>,
+    /// inbuxa: the secrets handed to the provider, kept out of its errors
+    secrets: Box<[String]>,
+}
+
+/// inbuxa: notes a secret handed to a DNS provider, so that the provider's
+/// error text can be scrubbed of it (see [`scrub_secrets`]).
+trait Kept {
+    fn kept(self, secrets: &mut Vec<String>) -> Self;
+}
+
+impl Kept for std::borrow::Cow<'_, str> {
+    fn kept(self, secrets: &mut Vec<String>) -> Self {
+        secrets.push(self.to_string());
+        self
+    }
+}
+
+impl Kept for Option<std::borrow::Cow<'_, str>> {
+    fn kept(self, secrets: &mut Vec<String>) -> Self {
+        secrets.extend(self.as_deref().map(str::to_string));
+        self
+    }
+}
+
+/// inbuxa: `secret` as a URL query or form would carry it: `form` keeps
+/// letters, digits and `*-._` and writes a space as `+` (what the providers'
+/// form and query encoders write), otherwise a space is `%20` and `~` stays.
+fn url_encoded(secret: &str, form: bool) -> String {
+    let mut out = String::with_capacity(secret.len() * 3);
+    for byte in secret.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' => out.push(byte as char),
+            b'*' if form => out.push('*'),
+            b'~' if !form => out.push('~'),
+            b' ' if form => out.push('+'),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// inbuxa: a DNS provider's error text without the secrets it was given.
+/// The provider library writes request URLs into its errors, query string
+/// included, and some providers take their API key, token or password
+/// there (ClouDNS, Namecheap, DuckDNS and others); the error is logged by
+/// the DNS task and by ACME DNS-01. Each secret is replaced by
+/// `[redacted]` as written, URL or form encoded, and JSON escaped.
+pub(crate) fn scrub_secrets(text: &str, secrets: &[String]) -> String {
+    let mut forms = Vec::with_capacity(secrets.len() * 4);
+    for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+        forms.push(secret.clone());
+        forms.push(url_encoded(secret, true));
+        forms.push(url_encoded(secret, false));
+        if let Ok(json) = serde_json::to_string(secret) {
+            forms.push(json[1..json.len() - 1].to_string());
+        }
+    }
+    // Longest first, so a secret that holds another is replaced whole
+    forms.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    forms.dedup();
+
+    let mut text = text.to_string();
+    for form in forms {
+        if text.contains(&form) {
+            text = text.replace(&form, trc::redact::REDACTED);
+        }
+    }
+    text
+}
+
+/// inbuxa: a DNS provider's error without the secrets it was given, of the
+/// same kind, so that whether it may pass is still told the same way.
+pub(crate) fn scrub_error(err: dns_update::Error, secrets: &[String]) -> dns_update::Error {
+    use dns_update::Error;
+    let scrub = |text: String| scrub_secrets(&text, secrets);
+    match err {
+        Error::Protocol(text) => Error::Protocol(scrub(text)),
+        Error::Parse(text) => Error::Parse(scrub(text)),
+        Error::Client(text) => Error::Client(scrub(text)),
+        Error::Response(text) => Error::Response(scrub(text)),
+        Error::Api(text) => Error::Api(scrub(text)),
+        Error::Serialize(text) => Error::Serialize(scrub(text)),
+        Error::Unsupported(text) => Error::Unsupported(scrub(text)),
+        err => err,
+    }
 }
 
 #[cfg(feature = "test_mode")]
@@ -42,6 +127,23 @@ impl DnsUpdater {
     pub async fn build(server: DnsServer, core: Arc<Core>) -> Result<Self, String> {
         // inbuxa: a tenant's provider only reaches public addresses (F3)
         super::tenant_endpoints::check_tenant_dns_server(&server).await?;
+        // inbuxa: the secrets handed to the provider are noted as they are
+        // read, and kept out of every error it returns
+        let mut secrets = Vec::new();
+        match Self::build_provider(server, core, &mut secrets).await {
+            Ok(mut updater) => {
+                updater.secrets = secrets.into_boxed_slice();
+                Ok(updater)
+            }
+            Err(err) => Err(scrub_secrets(&err, &secrets)),
+        }
+    }
+
+    async fn build_provider(
+        server: DnsServer,
+        core: Arc<Core>,
+        secrets: &mut Vec<String>,
+    ) -> Result<Self, String> {
         match server {
             DnsServer::Tsig(server) => Ok(DnsUpdater {
                 polling_interval: server.polling_interval.into_inner(),
@@ -49,6 +151,7 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_rfc2136_tsig(
                     match server.protocol {
                         enums::IpProtocol::Tcp => DnsAddress::Tcp(SocketAddr::new(
@@ -62,7 +165,7 @@ impl DnsUpdater {
                     },
                     server.key_name,
                     general_purpose::STANDARD
-                        .decode(server.key.secret().await?.as_bytes())
+                        .decode(server.key.secret().await?.kept(secrets).as_bytes())
                         .map_err(|err| format!("Failed to base64 decode TSIG key: {err}"))?,
                     match server.tsig_algorithm {
                         enums::TsigAlgorithm::HmacMd5 => TsigAlgorithm::HmacMd5,
@@ -91,7 +194,7 @@ impl DnsUpdater {
                             dns_update::DnsUpdater::new_in_memory(DNS_RECORDS.clone())
                         }
                         _ => dns_update::DnsUpdater::new_cloudflare(
-                            server.secret.secret().await?,
+                            server.secret.secret().await?.kept(secrets),
                             server.timeout.into_inner().into(),
                         )
                         .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -99,7 +202,7 @@ impl DnsUpdater {
 
                     #[cfg(not(feature = "test_mode"))]
                     dns_update::DnsUpdater::new_cloudflare(
-                        server.secret.secret().await?,
+                        server.secret.secret().await?.kept(secrets),
                         server.timeout.into_inner().into(),
                     )
                     .map_err(|err| format!("Failed to build DNS updater: {}", err))?
@@ -111,6 +214,7 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater,
                 })
             }
@@ -120,8 +224,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_digitalocean(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -132,8 +237,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_desec(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -144,10 +250,11 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_ovh(
                     server.application_key,
-                    server.application_secret.secret().await?,
-                    server.consumer_key.secret().await?,
+                    server.application_secret.secret().await?.kept(secrets),
+                    server.consumer_key.secret().await?.kept(secrets),
                     match server.ovh_endpoint {
                         enums::OvhEndpoint::OvhEu => OvhEndpoint::OvhEu,
                         enums::OvhEndpoint::OvhCa => OvhEndpoint::OvhCa,
@@ -166,8 +273,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_bunny(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -178,9 +286,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_porkbun(
                     server.api_key.as_str(),
-                    server.secret_api_key.secret().await?,
+                    server.secret_api_key.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -191,8 +300,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_dnsimple(
-                    server.auth_token.secret().await?,
+                    server.auth_token.secret().await?.kept(secrets),
                     server.account_identifier.as_str(),
                     server.timeout.into_inner().into(),
                 )
@@ -204,16 +314,27 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_spaceship(
                     server.api_key.as_str(),
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
             }),
             DnsServer::Route53(server) => {
-                let secret_access_key = server.secret_access_key.secret().await?.into_owned();
-                let session_token = server.session_token.secret().await?.map(|c| c.into_owned());
+                let secret_access_key = server
+                    .secret_access_key
+                    .secret()
+                    .await?
+                    .kept(secrets)
+                    .into_owned();
+                let session_token = server
+                    .session_token
+                    .secret()
+                    .await?
+                    .kept(secrets)
+                    .map(|c| c.into_owned());
                 let config = dns_update::providers::route53::Route53Config {
                     access_key_id: server.access_key_id,
                     secret_access_key,
@@ -229,12 +350,18 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_route53(config)
                         .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
                 })
             }
             DnsServer::GoogleCloudDns(server) => {
-                let service_account_json = server.service_account_json.secret().await?.into_owned();
+                let service_account_json = server
+                    .service_account_json
+                    .secret()
+                    .await?
+                    .kept(secrets)
+                    .into_owned();
                 let config = dns_update::providers::google_cloud_dns::GoogleCloudDnsConfig {
                     service_account_json,
                     project_id: server.project_id,
@@ -249,16 +376,18 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_google_cloud_dns(config)
                         .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
                 })
             }
             DnsServer::Alidns(server) => {
-                let secret_key = server.secret_key.secret().await?.into_owned();
+                let secret_key = server.secret_key.secret().await?.kept(secrets).into_owned();
                 let security_token = server
                     .security_token
                     .secret()
                     .await?
+                    .kept(secrets)
                     .map(|c| c.into_owned());
                 Ok(DnsUpdater {
                     polling_interval: server.polling_interval.into_inner(),
@@ -266,6 +395,7 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_alidns(
                         server.access_key.as_str(),
                         secret_key.as_str(),
@@ -283,8 +413,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_arvancloud(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -295,16 +426,22 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_autodns(
                     server.username.as_str(),
-                    server.password.secret().await?,
+                    server.password.secret().await?.kept(secrets),
                     server.context.map(|v| v as u32),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
             }),
             DnsServer::AzureDns(server) => {
-                let client_secret = server.client_secret.secret().await?.into_owned();
+                let client_secret = server
+                    .client_secret
+                    .secret()
+                    .await?
+                    .kept(secrets)
+                    .into_owned();
                 let config = dns_update::providers::azuredns::AzureDnsConfig {
                     tenant_id: server.tenant_id,
                     client_id: server.client_id,
@@ -330,6 +467,7 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_azuredns(config)
                         .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
                 })
@@ -340,15 +478,16 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_baiducloud(
                     server.access_key.as_str(),
-                    server.secret_key.secret().await?,
+                    server.secret_key.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
             }),
             DnsServer::BluecatV2(server) => {
-                let password = server.password.secret().await?.into_owned();
+                let password = server.password.secret().await?.kept(secrets).into_owned();
                 let config = dns_update::providers::bluecatv2::BluecatV2Config {
                     server_url: server.base_url,
                     username: server.username,
@@ -364,6 +503,7 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_bluecatv2(config)
                         .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
                 })
@@ -374,10 +514,11 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_cloudns(
                     server.auth_id.as_deref(),
                     server.sub_auth_id.as_deref(),
-                    server.password.secret().await?,
+                    server.password.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -388,9 +529,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_constellix(
                     server.api_key.as_str(),
-                    server.secret_key.secret().await?,
+                    server.secret_key.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -401,10 +543,11 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_cpanel(
                     server.base_url.as_str(),
                     server.username.as_str(),
-                    server.token.secret().await?,
+                    server.token.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -415,8 +558,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_ddnss(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -427,9 +571,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_dnsmadeeasy(
                     server.api_key.as_str(),
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -440,9 +585,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_domeneshop(
                     server.auth_token.as_str(),
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -453,8 +599,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_dreamhost(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -465,8 +612,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_duckdns(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -477,8 +625,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_dynu(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -489,16 +638,27 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_easydns(
                     server.token.as_str(),
-                    server.key.secret().await?,
+                    server.key.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
             }),
             DnsServer::EdgeDns(server) => {
-                let client_secret = server.client_secret.secret().await?.into_owned();
-                let access_token = server.access_token.secret().await?.into_owned();
+                let client_secret = server
+                    .client_secret
+                    .secret()
+                    .await?
+                    .kept(secrets)
+                    .into_owned();
+                let access_token = server
+                    .access_token
+                    .secret()
+                    .await?
+                    .kept(secrets)
+                    .into_owned();
                 let config = dns_update::providers::edgedns::EdgeDnsConfig {
                     host: server.host,
                     client_token: server.client_token,
@@ -513,6 +673,7 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_edgedns(config)
                         .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
                 })
@@ -523,9 +684,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_exoscale(
                     server.api_key.as_str(),
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -536,8 +698,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_freemyip(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -548,8 +711,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_gandiv5(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -560,8 +724,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_gcore(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -572,9 +737,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_glesys(
                     server.api_user.as_str(),
-                    server.api_key.secret().await?,
+                    server.api_key.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -585,9 +751,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_godaddy(
                     server.api_key.as_str(),
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -598,8 +765,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_hetzner(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -610,8 +778,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_hostingde(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -622,8 +791,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_hostinger(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -634,9 +804,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_huaweicloud(
                     server.access_key.as_str(),
-                    server.secret_key.secret().await?,
+                    server.secret_key.secret().await?.kept(secrets),
                     server.region.as_str(),
                     server.timeout.into_inner().into(),
                 )
@@ -645,7 +816,7 @@ impl DnsUpdater {
             DnsServer::Hurricane(server) => {
                 let mut credentials = std::collections::HashMap::new();
                 for cred in server.credentials.0.into_values() {
-                    let secret = cred.secret.secret().await?.into_owned();
+                    let secret = cred.secret.secret().await?.kept(secrets).into_owned();
                     credentials.insert(cred.zone, secret);
                 }
                 Ok(DnsUpdater {
@@ -654,6 +825,7 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_hurricane(
                         credentials,
                         server.timeout.into_inner().into(),
@@ -667,15 +839,16 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_ibmcloud(
                     server.username.as_str(),
-                    server.api_key.secret().await?,
+                    server.api_key.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
             }),
             DnsServer::Infoblox(server) => {
-                let password = server.password.secret().await?.into_owned();
+                let password = server.password.secret().await?.kept(secrets).into_owned();
                 let config = dns_update::providers::infoblox::InfobloxConfig {
                     host: server.host,
                     port: server.port,
@@ -691,6 +864,7 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_infoblox(config)
                         .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
                 })
@@ -701,20 +875,22 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_infomaniak(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
             }),
             DnsServer::Inwx(server) => {
-                let password = server.password.secret().await?.into_owned();
+                let password = server.password.secret().await?.kept(secrets).into_owned();
                 Ok(DnsUpdater {
                     polling_interval: server.polling_interval.into_inner(),
                     propagation_timeout: server.propagation_timeout.into_inner(),
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_inwx(
                         server.username,
                         password,
@@ -730,8 +906,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_ionos(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -742,8 +919,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_ipv64(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -751,11 +929,11 @@ impl DnsUpdater {
             DnsServer::Joker(server) => {
                 let auth = match server.auth {
                     registry::schema::structs::JokerAuth::ApiKey(api) => {
-                        let key = api.api_key.secret().await?.into_owned();
+                        let key = api.api_key.secret().await?.kept(secrets).into_owned();
                         dns_update::providers::joker::JokerAuth::api_key(key)
                     }
                     registry::schema::structs::JokerAuth::UsernamePassword(creds) => {
-                        let password = creds.password.secret().await?.into_owned();
+                        let password = creds.password.secret().await?.kept(secrets).into_owned();
                         dns_update::providers::joker::JokerAuth::username_password(
                             creds.username,
                             password,
@@ -768,6 +946,7 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_joker(
                         auth,
                         server.timeout.into_inner().into(),
@@ -776,8 +955,18 @@ impl DnsUpdater {
                 })
             }
             DnsServer::Lightsail(server) => {
-                let secret_access_key = server.secret_access_key.secret().await?.into_owned();
-                let session_token = server.session_token.secret().await?.map(|c| c.into_owned());
+                let secret_access_key = server
+                    .secret_access_key
+                    .secret()
+                    .await?
+                    .kept(secrets)
+                    .into_owned();
+                let session_token = server
+                    .session_token
+                    .secret()
+                    .await?
+                    .kept(secrets)
+                    .map(|c| c.into_owned());
                 let config = dns_update::providers::lightsail::LightsailConfig {
                     access_key_id: server.access_key_id,
                     secret_access_key,
@@ -792,6 +981,7 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_lightsail(config)
                         .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
                 })
@@ -802,8 +992,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_linode(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -814,9 +1005,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_luadns(
                     server.username.as_str(),
-                    server.auth_token.secret().await?,
+                    server.auth_token.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -827,9 +1019,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_mythicbeasts(
                     server.username.as_str(),
-                    server.password.secret().await?,
+                    server.password.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -840,9 +1033,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_namecheap(
                     server.api_user.as_str(),
-                    server.api_key.secret().await?,
+                    server.api_key.secret().await?.kept(secrets),
                     server.client_ip.as_str(),
                     server.username.as_deref(),
                     server.timeout.into_inner().into(),
@@ -855,9 +1049,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_namedotcom(
                     server.username.as_str(),
-                    server.auth_token.secret().await?,
+                    server.auth_token.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -868,8 +1063,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_namesilo(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -880,10 +1076,11 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_netcup(
                     server.customer_number.as_str(),
                     server.api_key.as_str(),
-                    server.password.secret().await?,
+                    server.password.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -894,8 +1091,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_netlify(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -906,9 +1104,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_nifcloud(
                     server.access_key.as_str(),
-                    server.secret_key.secret().await?,
+                    server.secret_key.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -919,18 +1118,25 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_ns1(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
             }),
             DnsServer::OracleCloud(server) => {
-                let private_key_pem = server.private_key_pem.secret().await?.into_owned();
+                let private_key_pem = server
+                    .private_key_pem
+                    .secret()
+                    .await?
+                    .kept(secrets)
+                    .into_owned();
                 let private_key_password = server
                     .private_key_password
                     .secret()
                     .await?
+                    .kept(secrets)
                     .map(|c| c.into_owned());
                 let config = dns_update::providers::oraclecloud::OracleCloudConfig {
                     tenancy_ocid: server.tenancy_ocid,
@@ -948,6 +1154,7 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_oraclecloud(config)
                         .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
                 })
@@ -958,9 +1165,10 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_plesk(
                     server.base_url.as_str(),
-                    server.api_key.secret().await?,
+                    server.api_key.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -971,8 +1179,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_pdns(
-                    server.api_key.secret().await?,
+                    server.api_key.secret().await?.kept(secrets),
                     server.endpoint,
                     server.server_id,
                     server.timeout.into_inner().into(),
@@ -985,8 +1194,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_safedns(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -997,21 +1207,28 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_scaleway(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
             }),
             DnsServer::TencentCloud(server) => {
-                let secret_key = server.secret_key.secret().await?.into_owned();
-                let session_token = server.session_token.secret().await?.map(|c| c.into_owned());
+                let secret_key = server.secret_key.secret().await?.kept(secrets).into_owned();
+                let session_token = server
+                    .session_token
+                    .secret()
+                    .await?
+                    .kept(secrets)
+                    .map(|c| c.into_owned());
                 Ok(DnsUpdater {
                     polling_interval: server.polling_interval.into_inner(),
                     propagation_timeout: server.propagation_timeout.into_inner(),
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_tencentcloud(
                         server.secret_id.as_str(),
                         secret_key.as_str(),
@@ -1028,22 +1245,24 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_transip(
                     server.username.as_str(),
-                    server.private_key_pem.secret().await?,
+                    server.private_key_pem.secret().await?.kept(secrets),
                     true,
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
             }),
             DnsServer::UltraDns(server) => {
-                let password = server.password.secret().await?.into_owned();
+                let password = server.password.secret().await?.kept(secrets).into_owned();
                 Ok(DnsUpdater {
                     polling_interval: server.polling_interval.into_inner(),
                     propagation_timeout: server.propagation_timeout.into_inner(),
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_ultradns(
                         server.username,
                         password,
@@ -1059,15 +1278,16 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_vercel(
-                    server.auth_token.secret().await?,
+                    server.auth_token.secret().await?.kept(secrets),
                     server.team_id.as_deref(),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
             }),
             DnsServer::Volcengine(server) => {
-                let secret_key = server.secret_key.secret().await?.into_owned();
+                let secret_key = server.secret_key.secret().await?.kept(secrets).into_owned();
                 let config = dns_update::providers::volcengine::VolcengineConfig {
                     access_key: server.access_key,
                     secret_key,
@@ -1082,6 +1302,7 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_volcengine(config)
                         .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
                 })
@@ -1092,8 +1313,9 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_vultr(
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
@@ -1104,15 +1326,16 @@ impl DnsUpdater {
                 propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                 ttl: server.ttl.into_inner(),
                 core,
+                secrets: Box::default(),
                 updater: dns_update::DnsUpdater::new_websupport(
                     server.api_key.as_str(),
-                    server.secret.secret().await?,
+                    server.secret.secret().await?.kept(secrets),
                     server.timeout.into_inner().into(),
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
             }),
             DnsServer::YandexCloud(server) => {
-                let iam_token_b64 = server.api_key.secret().await?.into_owned();
+                let iam_token_b64 = server.api_key.secret().await?.kept(secrets).into_owned();
                 let config = dns_update::providers::yandexcloud::YandexCloudConfig {
                     iam_token_b64,
                     folder_id: server.folder_id,
@@ -1124,6 +1347,7 @@ impl DnsUpdater {
                     propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
                     ttl: server.ttl.into_inner(),
                     core,
+                    secrets: Box::default(),
                     updater: dns_update::DnsUpdater::new_yandexcloud(config)
                         .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
                 })
@@ -1166,7 +1390,8 @@ impl DnsUpdater {
                 records,
                 origin,
             )
-            .await?;
+            .await
+            .map_err(|err| scrub_error(err, &self.secrets))?;
 
         trc::event!(
             Dns(DnsEvent::RecordCreated),
@@ -1194,6 +1419,7 @@ impl DnsUpdater {
                 origin,
             )
             .await
+            .map_err(|err| scrub_error(err, &self.secrets))
         {
             trc::event!(
                 Dns(DnsEvent::RecordDeletionFailed),
@@ -1230,6 +1456,7 @@ impl DnsUpdater {
                 origin,
             )
             .await
+            .map_err(|err| scrub_error(err, &self.secrets))
         {
             return Err(format!("Failed to add to DNS RRSet: {}", err));
         }
@@ -1250,7 +1477,10 @@ impl DnsUpdater {
         name: &str,
         record_type: DnsRecordType,
     ) -> dns_update::Result<Vec<DnsRecord>> {
-        self.updater.list_rrset(name, record_type, origin).await
+        self.updater
+            .list_rrset(name, record_type, origin)
+            .await
+            .map_err(|err| scrub_error(err, &self.secrets))
     }
 
     pub async fn remove_from_rrset(
@@ -1269,6 +1499,7 @@ impl DnsUpdater {
             .updater
             .remove_from_rrset(name, record_type, records, origin)
             .await
+            .map_err(|err| scrub_error(err, &self.secrets))
         {
             Ok(_) => Ok(()),
             Err(err) => {
@@ -1385,5 +1616,53 @@ impl Server {
                 dns_server_id
             )))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{scrub_error, scrub_secrets};
+
+    // inbuxa: the provider library writes request URLs, query strings
+    // included, into its errors; the secrets it was given come out of them
+    // in every form they take there
+    #[test]
+    fn provider_errors_lose_their_secrets() {
+        let secrets = ["p@ss w+rd/~1".to_string(), "dk-token".to_string()];
+        for text in [
+            "Failed to send request to https://api.cloudns.net/dns/records.json?auth-id=1&auth-password=p%40ss+w%2Brd%2F%7E1: error sending request",
+            "Failed to send request to https://api.example/x?key=p%40ss%20w%2Brd%2F~1&token=dk-token",
+            "API error: HTTP 400: {\"password\":\"p@ss w+rd/~1\"}",
+            "Failed to read response from https://www.duckdns.org/update?domains=x&token=dk-token",
+        ] {
+            let scrubbed = scrub_secrets(text, &secrets);
+            for leaked in ["p@ss", "p%40ss", "w+rd", "w%2Brd", "dk-token"] {
+                assert!(!scrubbed.contains(leaked), "{leaked} in {scrubbed}");
+            }
+            assert!(scrubbed.contains("[redacted]"), "{scrubbed}");
+        }
+
+        // The kind and the start of the text stay, so a failure that may
+        // pass is still told from one that won't
+        let err = scrub_error(
+            dns_update::Error::Api(
+                "Failed to send request to https://api.namecheap.com/xml.response?ApiKey=dk-token"
+                    .to_string(),
+            ),
+            &secrets,
+        );
+        assert!(
+            matches!(&err, dns_update::Error::Api(text) if text.starts_with("Failed to send request") && !text.contains("dk-token")),
+            "{err}"
+        );
+        assert!(matches!(
+            scrub_error(dns_update::Error::Unauthorized, &secrets),
+            dns_update::Error::Unauthorized
+        ));
+
+        // No secrets, nothing changes; an empty one masks nothing
+        let text = "Failed to send request to https://api.example/x?a=1";
+        assert_eq!(scrub_secrets(text, &[]), text);
+        assert_eq!(scrub_secrets(text, &[String::new()]), text);
     }
 }

@@ -137,4 +137,31 @@ pub async fn test(test: &TestServer) {
         .await
         .assert_count("minimalist script", 0)
         .assert_count("holidays", 0);
+
+    // inbuxa: a command pipelined after UNAUTHENTICATE is checked against
+    // the signed-out state it runs in; it used to pass the check and panic
+    // the session. One write, so both arrive in the same read.
+    sieve
+        .send_raw("UNAUTHENTICATE\r\nGETSCRIPT \"holidays\"\r\n")
+        .await;
+    sieve.assert_read(ResponseType::Ok).await;
+    sieve
+        .assert_read(ResponseType::No)
+        .await
+        .assert_contains("Not authenticated");
+
+    // ...and the session goes on: a sign-in pipelined with a command lets
+    // that command run signed in
+    let creds = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        format!("\0{}\0{}", account.name(), account.secret()),
+    );
+    sieve
+        .send_raw(&format!(
+            "AUTHENTICATE PLAIN {{{}+}}\r\n{creds}\r\nLISTSCRIPTS\r\n",
+            creds.len()
+        ))
+        .await;
+    sieve.assert_read(ResponseType::Ok).await;
+    sieve.assert_read(ResponseType::Ok).await;
 }

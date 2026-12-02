@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{
@@ -91,10 +93,11 @@ impl ElasticSearchStore {
             )
             .await?;
 
-            let text = response
-                .text()
-                .await
-                .map_err(|err| trc::StoreEvent::ElasticsearchError.reason(err))?;
+            let text = response.text().await.map_err(|err| {
+                trc::StoreEvent::ElasticsearchError
+                    .into_err()
+                    .http_reason(err)
+            })?;
 
             let response = serde_json::from_str::<SearchResponse>(&text).map_err(|err| {
                 trc::StoreEvent::ElasticsearchError
@@ -137,10 +140,11 @@ impl ElasticSearchStore {
         )
         .await?;
 
-        let response_body = response
-            .text()
-            .await
-            .map_err(|err| trc::StoreEvent::ElasticsearchError.reason(err))?;
+        let response_body = response.text().await.map_err(|err| {
+            trc::StoreEvent::ElasticsearchError
+                .into_err()
+                .http_reason(err)
+        })?;
 
         serde_json::from_str::<DeleteByQueryResponse>(&response_body)
             .map(|delete_response| delete_response.deleted)

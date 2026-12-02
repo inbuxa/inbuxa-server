@@ -124,6 +124,15 @@ fn value_text(value: &trc::Value) -> String {
     }
 }
 
+/// What live tracing streams: every event but a protocol's raw input or
+/// output (MON-21). The HTTP request and response bodies never reach any
+/// output (`EventType::is_withheld`), and the collector masks credentials
+/// in every event before any subscriber sees it (`trc::redact`), so the
+/// stream's filters run on masked text and can't be used to guess one.
+fn streams(event: EventType) -> bool {
+    !event.is_raw_io() && !event.is_withheld()
+}
+
 /// `GET /api/live/tracing` (MON-20, MON-21).
 pub fn live_tracing(query: Option<&str>) -> trc::Result<HttpResponse> {
     let slot = Slot::take().ok_or_else(too_many)?;
@@ -146,7 +155,7 @@ pub fn live_tracing(query: Option<&str>) -> trc::Result<HttpResponse> {
     // Every event but raw I/O (MON-21)
     let mut interests = Interests::default();
     for event in EventType::variants() {
-        if !event.is_raw_io() {
+        if streams(*event) {
             interests.set(event.to_id() as usize);
         }
     }
@@ -173,6 +182,7 @@ pub fn live_tracing(query: Option<&str>) -> trc::Result<HttpResponse> {
                     Ok(Some(events)) => {
                         let matching = events
                             .iter()
+                            .map(|event| event.as_ref())
                             .filter(|event| {
                                 let texts = event
                                     .keys
@@ -185,7 +195,6 @@ pub fn live_tracing(query: Option<&str>) -> trc::Result<HttpResponse> {
                                     texts.iter().any(|(k, text)| k == key && text == needle)
                                 })
                             })
-                            .map(|event| event.as_ref())
                             .collect::<Vec<_>>();
                         if !matching.is_empty() {
                             let events = Trace::build_trace_events(matching.iter().copied(), matching.len())
@@ -267,4 +276,27 @@ pub fn live_metrics(params: &UrlParams<'_>) -> trc::Result<HttpResponse> {
             }
         },
     ))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trc::HttpEvent;
+
+    // The HTTP bodies carry every header, sign-in passwords and tokens: live
+    // tracing leaves them out as it does raw I/O
+    #[test]
+    fn live_tracing_leaves_out_http_bodies() {
+        let response = live_tracing(None).unwrap();
+        for event in [HttpEvent::RequestBody, HttpEvent::ResponseBody] {
+            assert!(
+                !Collector::has_interest(EventType::Http(event)),
+                "{event:?}"
+            );
+        }
+        assert!(Collector::has_interest(EventType::Http(
+            HttpEvent::RequestUrl
+        )));
+        drop(response);
+    }
 }

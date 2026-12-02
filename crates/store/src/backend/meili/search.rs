@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{
@@ -148,10 +150,11 @@ impl MeiliSearchStore {
             )
             .await?;
 
-            let text = resp
-                .text()
-                .await
-                .map_err(|err| trc::StoreEvent::MeilisearchError.reason(err))?;
+            let text = resp.text().await.map_err(|err| {
+                trc::StoreEvent::MeilisearchError
+                    .into_err()
+                    .http_reason(err)
+            })?;
 
             let hits = serde_json::from_str::<MeiliSearchResponse>(&text)
                 .map_err(|err| {
@@ -219,10 +222,11 @@ impl MeiliSearchStore {
             )
             .await?;
 
-            let text = resp
-                .text()
-                .await
-                .map_err(|err| trc::StoreEvent::MeilisearchError.reason(err))?;
+            let text = resp.text().await.map_err(|err| {
+                trc::StoreEvent::MeilisearchError
+                    .into_err()
+                    .http_reason(err)
+            })?;
 
             let documents = serde_json::from_str::<MeiliDocumentsResponse>(&text)
                 .map_err(|err| {

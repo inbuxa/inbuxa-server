@@ -657,18 +657,51 @@ impl MailboxSet for Server {
                     )));
             }
 
-            // inbuxa: a sharee passes on only the rights it holds itself.
-            if ctx.is_shared
-                && let Some(current) = current.as_ref()
-                && grants_beyond(
-                    &current.inner.acls.effective_acl(ctx.access_token),
-                    &changes.acls,
-                    &current.inner.acls,
-                )
-            {
-                return Ok(Err(SetError::forbidden()
-                    .with_property(MailboxProperty::ShareWith)
-                    .with_description("You can only share rights you hold yourself.")));
+            // inbuxa: a sharee changes who has a mailbox only with the Share
+            // right on it, however shareWith is set (whole or by a patch
+            // path), and passes on only the rights it holds itself. A
+            // sub-mailbox it creates is measured against its parent, as
+            // files are: Share there, and no more than it holds there.
+            if ctx.is_shared {
+                let parent = if current.is_none() {
+                    match changes.parent_id.checked_sub(1) {
+                        Some(parent_id) => self
+                            .store()
+                            .get_value::<Archive<AlignedBytes>>(ValueKey::archive(
+                                ctx.account_id,
+                                Collection::Mailbox,
+                                parent_id,
+                            ))
+                            .await?
+                            .map(|parent| parent.into_deserialized::<email::mailbox::Mailbox>())
+                            .transpose()
+                            .caused_by(trc::location!())?,
+                        None => None,
+                    }
+                } else {
+                    None
+                };
+                // A parent created in the same request isn't stored yet:
+                // its sub-mailboxes are shared once it is
+                let Some(measure) = current.as_ref().or(parent.as_ref()) else {
+                    return Ok(Err(SetError::forbidden()
+                        .with_property(MailboxProperty::ShareWith)
+                        .with_description(
+                            "You are not allowed to change the permissions of this mailbox.",
+                        )));
+                };
+                let held = measure.inner.acls.effective_acl(ctx.access_token);
+                if !held.contains(Acl::Share) {
+                    return Ok(Err(SetError::forbidden()
+                        .with_property(MailboxProperty::ShareWith)
+                        .with_description(
+                            "You are not allowed to change the permissions of this mailbox.",
+                        )));
+                } else if grants_beyond(&held, &changes.acls, &measure.inner.acls) {
+                    return Ok(Err(SetError::forbidden()
+                        .with_property(MailboxProperty::ShareWith)
+                        .with_description("You can only share rights you hold yourself.")));
+                }
             }
 
             if !changes.acls.is_empty()

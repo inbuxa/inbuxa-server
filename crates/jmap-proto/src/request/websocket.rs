@@ -10,7 +10,7 @@ use super::Request;
 use crate::{
     error::request::{RequestError, RequestErrorType, RequestLimitError},
     object::AnyId,
-    request::{Call, deserialize::DeserializeArguments},
+    request::{Call, deserialize::DeserializeArguments, parser::parse_error_details},
     response::{Response, ResponseMethod, serialize::serialize_hex, status::PushObject},
 };
 use serde::{
@@ -125,9 +125,10 @@ impl<'x> WebSocketMessage<'x> {
                     Err(trc::LimitEvent::CallsIn.into_err())
                 }
                 Ok(msg) => Ok(msg),
-                Err(err) => Err(trc::JmapEvent::NotRequest
-                    .into_err()
-                    .details(format!("Invalid WebSocket JMAP request {err}"))),
+                Err(err) => Err(trc::JmapEvent::NotRequest.into_err().details(format!(
+                    "Invalid WebSocket JMAP request {}",
+                    parse_error_details(err)
+                ))),
             }
         } else {
             Err(trc::LimitEvent::SizeRequest.into_err())

@@ -115,6 +115,8 @@ pub struct SessionData {
     // to, and recipients rules added, by rule name
     pub journal_marks: Vec<u32>,
     pub journal_added: Vec<(String, String)>,
+    // inbuxa: keeps sign-in credentials out of the raw input events
+    pub raw_input: trc::redact::RawInputMask,
 }
 
 /// inbuxa: a DATA refusal by DLP rules: blocked, or a warning the sender
@@ -207,6 +209,7 @@ impl SessionData {
             journal_marks: Vec::new(),
             journal_added: Vec::new(),
             access_token: None,
+            raw_input: Default::default(),
         }
     }
 }
@@ -338,6 +341,7 @@ impl SessionData {
             journal_marks: Vec::new(),
             journal_added: Vec::new(),
             access_token: None,
+            raw_input: Default::default(),
         }
     }
 }

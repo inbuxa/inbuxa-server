@@ -32,6 +32,13 @@ pub mod systemd;
 pub const SPAM_TRAINER_KEY: &[u8] = "INBUXA_SPAM_TRAIN_DATA.lz4".as_bytes();
 pub const SPAM_CLASSIFIER_KEY: &[u8] = "INBUXA_SPAM_CLASSIFIER_MODEL.lz4".as_bytes();
 
+/// inbuxa: why a fetch failed, without the URL: a feed's URL can carry a
+/// license key, a token or a password. Callers name it under Key::Url,
+/// where those are masked.
+fn fetch_failed(err: reqwest::Error) -> String {
+    format!("Failed to fetch: {}", err.without_url())
+}
+
 pub async fn fetch_resource(
     url: &str,
     headers: Option<HeaderMap>,
@@ -52,21 +59,19 @@ pub async fn fetch_resource(
             .headers(headers.unwrap_or_default())
             .send()
             .await
-            .map_err(|err| format!("Failed to fetch {url}: {err}"))?;
+            .map_err(fetch_failed)?;
 
         if response.status().is_success() {
             response
                 .bytes_with_limit(max_size)
                 .await
-                .map_err(|err| format!("Failed to fetch {url}: {err}"))
-                .and_then(|bytes| bytes.ok_or_else(|| format!("Resource too large: {url}")))
+                .map_err(fetch_failed)
+                .and_then(|bytes| bytes.ok_or_else(|| "Resource too large".to_string()))
         } else {
             let code = response.status().canonical_reason().unwrap_or_default();
             let reason = response.text().await.unwrap_or_default();
 
-            Err(format!(
-                "Failed to fetch {url}: Code: {code}, Details: {reason}",
-            ))
+            Err(format!("Failed to fetch: Code: {code}, Details: {reason}",))
         }
     }
     .and_then(|bytes| {
@@ -88,4 +93,25 @@ pub fn is_localhost_url(url: &str) -> bool {
             let host = host.rsplit_once(':').map_or(host, |(host, _)| host);
             host == "localhost" || host == "127.0.0.1" || host == "[::1]"
         })
+}
+
+#[cfg(test)]
+mod tests {
+    // inbuxa: a feed URL's key or password stays out of the fetch error,
+    // which callers log as the cause (the URL itself goes under Url)
+    #[tokio::test]
+    async fn a_failed_fetch_names_no_url() {
+        let err = super::fetch_resource(
+            "http://feed-user:hunter2@127.0.0.1:1/asn.csv?license_key=feed-secret",
+            None,
+            std::time::Duration::from_secs(5),
+            1024,
+        )
+        .await
+        .unwrap_err();
+        for secret in ["hunter2", "feed-secret"] {
+            assert!(!err.contains(secret), "{secret} in {err}");
+        }
+        assert!(err.starts_with("Failed to fetch"), "{err}");
+    }
 }

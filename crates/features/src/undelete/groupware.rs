@@ -169,7 +169,15 @@ fn property(text: &str, name: &str) -> Option<String> {
 fn ical_time(value: &str) -> Option<i64> {
     let digits = value.trim().trim_end_matches('Z');
     let (date, time) = digits.split_once('T').unwrap_or((digits, "000000"));
-    if date.len() != 8 || time.len() < 6 {
+    // Digits only, checked before slicing at fixed byte offsets: a
+    // multi-byte character there would panic the task reading it.
+    if date.len() != 8
+        || time.len() < 6
+        || !date
+            .bytes()
+            .chain(time.bytes().take(6))
+            .all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     let n = |s: &str| s.parse::<i64>().ok();
@@ -275,6 +283,36 @@ mod tests {
         let vcf = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Jane Doe\r\nEND:VCARD\r\n";
         assert_eq!(property(vcf, "FN").as_deref(), Some("Jane Doe"));
         assert_eq!(property(vcf, "N"), None);
+    }
+
+    #[test]
+    fn malformed_ical_times_are_none() {
+        for value in [
+            "202\u{e9}345",
+            "20260918T1\u{e9}0000",
+            "2026\u{e9}918",
+            "20260918T\u{e9}\u{e9}\u{e9}",
+            "2026+918",
+            "20260918T12000",
+        ] {
+            assert_eq!(ical_time(value), None, "{value}");
+        }
+        assert_eq!(ical_time("20260918"), Some(1_789_689_600));
+        assert_eq!(ical_time("20260918T120000Z"), Some(1_789_732_800));
+        let note = |dtstart: &str| Note {
+            content: Some(format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:{dtstart}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            )),
+            deleted_at: 0,
+            created_at: 0,
+            blob_hash: None,
+            extra: Extra::CalendarEvent {
+                calendar_ids: Vec::new(),
+                name: String::new(),
+            },
+        };
+        assert_eq!(event_start(&note("202\u{e9}345")), None);
+        assert_eq!(event_start(&note("20260918T120000Z")), Some(1_789_732_800));
     }
 
     #[test]

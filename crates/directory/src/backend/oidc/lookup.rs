@@ -221,7 +221,9 @@ impl OpenIdDirectory {
             ))
             .send()
             .await
-            .map_err(|e| OidcError::Network(format!("Introspection request failed: {e}")))?;
+            .map_err(|e| {
+                OidcError::Network(format!("Introspection request failed: {}", e.without_url()))
+            })?;
 
         // A refusal here is of this server's client credentials, not the token
         let status = resp.status();
@@ -283,10 +285,6 @@ impl OpenIdDirectory {
                 if let Some(cached) = guard.keys.get(kid) {
                     return Ok(vec![cached.clone()]);
                 }
-
-                if guard.last_updated.elapsed() < KEY_REFRESH_INTERVAL {
-                    return Err(OidcError::TokenValidation("Unknown key id".to_string()));
-                }
             } else {
                 let all: Vec<_> = guard.keys.values().cloned().collect();
                 if !all.is_empty() {
@@ -295,21 +293,21 @@ impl OpenIdDirectory {
             }
         }
 
-        let new_keys = fetch_jwks_keys(&self.http, &self.discovery.document.jwks_uri).await?;
-        {
-            let mut guard = self.cache.write().await;
-            guard.keys = new_keys;
-            guard.last_updated = Instant::now();
-        }
+        // inbuxa: an unknown kid, or no keys at all: fetched again at most
+        // once per interval, whether the fetch works or not, and not once
+        // per token while a fetch is under way
+        let fetched = self.fetch_keys().await?;
 
         let guard = self.cache.read().await;
         if let Some(kid) = kid {
             if let Some(cached) = guard.keys.get(kid) {
                 Ok(vec![cached.clone()])
-            } else {
+            } else if fetched {
                 Err(OidcError::TokenValidation(
                     "Unknown key id after refresh".to_string(),
                 ))
+            } else {
+                Err(OidcError::TokenValidation("Unknown key id".to_string()))
             }
         } else {
             let all: Vec<_> = guard.keys.values().cloned().collect();
@@ -323,24 +321,30 @@ impl OpenIdDirectory {
         }
     }
 
-    /// inbuxa: every key, fetched again unless that was tried within
-    /// `KEY_REFRESH_INTERVAL`; None when it was, or the fetch failed (a
-    /// failed fetch also waits out the interval, so tokens can't make the
-    /// server hammer a struggling provider).
-    async fn refresh_keys(&self) -> Option<Vec<Arc<CachedKey>>> {
+    /// inbuxa: fetches the provider's keys into the cache, unless that was
+    /// tried within `KEY_REFRESH_INTERVAL` (false). The attempt is stamped
+    /// before the fetch, so a failed fetch also waits out the interval and
+    /// tokens arriving while one is under way don't start their own: tokens
+    /// can't make the server hammer a struggling provider.
+    async fn fetch_keys(&self) -> Result<bool, OidcError> {
         {
             let mut guard = self.cache.write().await;
             if guard.last_updated.elapsed() < KEY_REFRESH_INTERVAL {
-                return None;
+                return Ok(false);
             }
             guard.last_updated = Instant::now();
         }
-        match fetch_jwks_keys(&self.http, &self.discovery.document.jwks_uri).await {
-            Ok(keys) => {
-                let all = keys.values().cloned().collect();
-                self.cache.write().await.keys = keys;
-                Some(all)
-            }
+        let keys = fetch_jwks_keys(&self.http, &self.discovery.document.jwks_uri).await?;
+        self.cache.write().await.keys = keys;
+        Ok(true)
+    }
+
+    /// inbuxa: every key, fetched again unless that was tried within
+    /// `KEY_REFRESH_INTERVAL`; None when it was, or the fetch failed.
+    async fn refresh_keys(&self) -> Option<Vec<Arc<CachedKey>>> {
+        match self.fetch_keys().await {
+            Ok(true) => Some(self.cache.read().await.keys.values().cloned().collect()),
+            Ok(false) => None,
             Err(err) => {
                 trc::event!(
                     Auth(AuthEvent::Warning),
@@ -359,7 +363,9 @@ impl OpenIdDirectory {
             .bearer_auth(token)
             .send()
             .await
-            .map_err(|e| OidcError::Network(format!("UserInfo request failed: {e}")))?;
+            .map_err(|e| {
+                OidcError::Network(format!("UserInfo request failed: {}", e.without_url()))
+            })?;
 
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
@@ -468,9 +474,9 @@ pub(super) async fn fetch_jwks_keys(
         http.get(jwks_uri)
             .send()
             .await
-            .map_err(|e| OidcError::Network(format!("JWKS fetch failed: {e}")))?
+            .map_err(|e| OidcError::Network(format!("JWKS fetch failed: {}", e.without_url())))?
             .error_for_status()
-            .map_err(|e| OidcError::Provider(format!("JWKS HTTP error: {e}")))?,
+            .map_err(|e| OidcError::Provider(format!("JWKS HTTP error: {}", e.without_url())))?,
         "JWKS",
     )
     .await?;
@@ -598,7 +604,7 @@ pub(super) async fn read_body(
     while let Some(chunk) = resp
         .chunk()
         .await
-        .map_err(|e| OidcError::Provider(format!("{what} HTTP error: {e}")))?
+        .map_err(|e| OidcError::Provider(format!("{what} HTTP error: {}", e.without_url())))?
     {
         if body.len() + chunk.len() > MAX_RESPONSE_SIZE {
             return Err(too_large());
@@ -1173,6 +1179,67 @@ MC4CAQAwBQYDK2VwBCIEIGJCOx1xrTLtywhRlvhdTe5Sm7UNQlVFXzqomt76r12T
         assert_eq!(fetches.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
+    // inbuxa: tokens with a kid the cache doesn't know, or with no kid and
+    // no keys cached, fetch the provider's keys at most once per interval,
+    // even when the provider fails, and not once each when they arrive
+    // together
+    #[tokio::test]
+    async fn unknown_keys_fetch_the_jwks_once_per_interval() {
+        let fetches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = fetches.clone();
+        let base = provider(move |_| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            (500, "{}".to_string())
+        })
+        .await;
+        let with_kid = |kid: Option<&str>| {
+            let mut header = jsonwebtoken::Header::new(Algorithm::EdDSA);
+            header.kid = kid.map(str::to_string);
+            jsonwebtoken::encode(
+                &header,
+                &json!({"iss": "https://idp.example.org", "email": "x@example.org"}),
+                &jsonwebtoken::EncodingKey::from_ed_pem(TEST_KEY.as_bytes()).unwrap(),
+            )
+            .unwrap()
+        };
+
+        // A random kid each time, one after another and all at once
+        let directory = Arc::new(test_directory_at(&base));
+        directory.cache.write().await.last_updated = Instant::now() - Duration::from_secs(600);
+        for n in 0..3 {
+            assert!(
+                sign_in(&directory, with_kid(Some(&format!("random-{n}"))))
+                    .await
+                    .is_err()
+            );
+        }
+        let mut tasks = Vec::new();
+        for n in 0..10 {
+            let directory = directory.clone();
+            let token = with_kid(Some(&format!("parallel-{n}")));
+            tasks.push(tokio::spawn(async move {
+                sign_in(&directory, token).await.is_err()
+            }));
+        }
+        for task in tasks {
+            assert!(task.await.unwrap());
+        }
+        assert_eq!(fetches.load(std::sync::atomic::Ordering::Relaxed), 1);
+
+        // No kid, and no keys cached
+        fetches.store(0, std::sync::atomic::Ordering::Relaxed);
+        let directory = test_directory_at(&base);
+        {
+            let mut cache = directory.cache.write().await;
+            cache.keys.clear();
+            cache.last_updated = Instant::now() - Duration::from_secs(600);
+        }
+        for _ in 0..3 {
+            assert!(sign_in(&directory, with_kid(None)).await.is_err());
+        }
+        assert_eq!(fetches.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
     #[test]
     fn extract_string_list_distinguishes_absent_from_empty() {
         assert_eq!(
@@ -1199,5 +1266,41 @@ MC4CAQAwBQYDK2VwBCIEIGJCOx1xrTLtywhRlvhdTe5Sm7UNQlVFXzqomt76r12T
         assert!(!is_claim_missing(&claims, Some(&"name".to_string())));
         assert!(!is_claim_missing(&claims, Some(&"roles".to_string())));
         assert!(!is_claim_missing(&claims, None));
+    }
+
+    // inbuxa: a provider URL's key stays out of the error, which is logged
+    // as the reason a sign-in or a key refresh failed
+    #[tokio::test]
+    async fn fetch_errors_name_no_url() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // Nobody listening
+        let err = fetch_jwks_keys(&Client::new(), "http://127.0.0.1:1/jwks?key=oidc-secret")
+            .await
+            .err()
+            .expect("nothing listens there");
+        assert!(err.to_string().contains("JWKS fetch failed"), "{err}");
+        assert!(!err.to_string().contains("oidc-secret"), "{err}");
+
+        // An answer that isn't a success
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf).await;
+            let _ = stream
+                .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n")
+                .await;
+        });
+        let err = fetch_jwks_keys(
+            &Client::new(),
+            &format!("http://{address}/jwks?key=oidc-secret"),
+        )
+        .await
+        .err()
+        .expect("a 404 is an error");
+        assert!(err.to_string().contains("JWKS HTTP error"), "{err}");
+        assert!(!err.to_string().contains("oidc-secret"), "{err}");
     }
 }

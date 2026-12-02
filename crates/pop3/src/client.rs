@@ -19,12 +19,26 @@ use trc::{AddContext, SecurityEvent};
 
 impl<T: SessionStream> Session<T> {
     pub async fn ingest(&mut self, bytes: &[u8]) -> SessionResult {
-        trc::event!(
-            Pop3(trc::Pop3Event::RawInput),
-            SpanId = self.session_id,
-            Size = bytes.len(),
-            Contents = trc::Value::from_maybe_string(bytes),
-        );
+        // inbuxa: without the credentials of PASS, APOP, AUTH and the SASL
+        // responses that follow it
+        if let Some(contents) = self.raw_input.contents(
+            trc::EventType::Pop3(trc::Pop3Event::RawInput),
+            bytes,
+            matches!(
+                self.receiver.state,
+                crate::protocol::request::State::Argument {
+                    request: Command::Auth { .. },
+                    ..
+                }
+            ),
+        ) {
+            trc::event!(
+                Pop3(trc::Pop3Event::RawInput),
+                SpanId = self.session_id,
+                Size = bytes.len(),
+                Contents = contents,
+            );
+        }
 
         let mut bytes = bytes.iter();
         let mut requests = Vec::with_capacity(2);

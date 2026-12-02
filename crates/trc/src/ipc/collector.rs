@@ -117,7 +117,17 @@ impl Collector {
 
                 loop {
                     match rx.try_recv() {
-                        Ok(Some(event)) => {
+                        Ok(Some(mut event)) => {
+                            // inbuxa: an event no output may receive is
+                            // dropped here even if something sent it without
+                            // asking (it is never turned on), and every
+                            // other one loses its credentials before any
+                            // subscriber, span or output sees it
+                            if event.inner.is_withheld() {
+                                continue;
+                            }
+                            crate::redact::redact_keys(&mut event.keys);
+
                             // Build event
                             let event_id = event.inner.to_id() as usize;
                             let mut event = Event {
@@ -310,10 +320,14 @@ impl Collector {
             }
         }
 
+        // inbuxa: whoever asks, an event no output may receive stays off
+        clear_withheld(&mut interests);
         TRACE_INTERESTS.update(interests);
     }
 
-    pub fn union_interests(interests: Interests) {
+    pub fn union_interests(mut interests: Interests) {
+        // inbuxa: whoever asks, an event no output may receive stays off
+        clear_withheld(&mut interests);
         TRACE_INTERESTS.union(interests);
     }
 
@@ -361,6 +375,14 @@ impl Collector {
     }
 }
 
+/// inbuxa: turns off the events no output may receive (the HTTP bodies,
+/// `EventType::is_withheld`), so they aren't even built.
+fn clear_withheld(interests: &mut Interests) {
+    for event_type in EVENT_TYPES.iter().filter(|event| event.is_withheld()) {
+        interests.clear(*event_type);
+    }
+}
+
 impl Default for Collector {
     fn default() -> Self {
         let mut c = Collector {
@@ -376,5 +398,109 @@ impl Default for Collector {
         }
 
         c
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // inbuxa: the global interests are shared: one test at a time changes them
+    static INTERESTS: Mutex<()> = Mutex::new(());
+
+    fn all_events() -> Interests {
+        let mut interests = Interests::default();
+        for event in EVENT_TYPES {
+            interests.set(*event);
+        }
+        interests
+    }
+
+    // inbuxa: the HTTP bodies carry every header, sign-in passwords and tokens: no
+    // setting and no subscriber turns them on, so they aren't even built
+    #[test]
+    fn http_bodies_are_never_turned_on() {
+        let _lock = INTERESTS.lock();
+        let bodies = [
+            EventType::Http(HttpEvent::RequestBody),
+            EventType::Http(HttpEvent::ResponseBody),
+        ];
+        assert!(bodies.iter().all(|event| event.is_withheld()));
+
+        // Every event in the settings, at any level (turned off again
+        // however the test ends)
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                Collector::set_interests(Interests::default());
+            }
+        }
+        let _reset = Reset;
+        Collector::set_interests(all_events());
+        // and a subscriber added while running (live tracing) that names them
+        let mut named = Interests::default();
+        for event in bodies {
+            named.set(event);
+        }
+        Collector::union_interests(named);
+        for event in bodies {
+            assert!(!Collector::has_interest(event), "{event:?}");
+        }
+        assert!(Collector::has_interest(EventType::Http(
+            HttpEvent::RequestUrl
+        )));
+    }
+
+    fn receive(
+        rx: &mut tokio::sync::mpsc::Receiver<super::super::subscriber::EventBatch>,
+    ) -> Vec<Arc<Event<EventDetails>>> {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut events = Vec::new();
+        while std::time::Instant::now() < until {
+            match rx.try_recv() {
+                Ok(batch) => events.extend(batch),
+                Err(_) if !events.is_empty() => break,
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        }
+        events
+    }
+
+    // inbuxa: every subscriber (log, stdout, journald, webhook, trace history,
+    // OpenTelemetry, alerts, live tracing) gets events from here: they
+    // arrive without credentials, and a body event sent anyway never does
+    #[test]
+    fn subscribers_get_events_without_credentials() {
+        use super::super::subscriber::SubscriberBuilder;
+
+        let event = crate::redact::tests::credential_event();
+        let typ = event.inner;
+        let (_, mut rx) = SubscriberBuilder::new("redaction-test".into())
+            .with_interests(all_events())
+            .with_lossy(false)
+            .register();
+        std::thread::spawn(move || {
+            Event::with_keys(
+                EventType::Http(HttpEvent::RequestBody),
+                vec![(Key::Contents, Value::String("password=hunter2".into()))],
+            )
+            .send();
+            event.send();
+        })
+        .join()
+        .unwrap();
+
+        let events = receive(&mut rx);
+        Collector::remove_subscriber("redaction-test".into());
+        Collector::reload();
+        assert!(
+            events.iter().all(|event| !event.inner.typ.is_withheld()),
+            "{events:?}"
+        );
+        let event = events
+            .iter()
+            .find(|event| event.inner.typ == typ)
+            .expect("the event arrives");
+        crate::redact::tests::assert_masked(&event.keys);
     }
 }

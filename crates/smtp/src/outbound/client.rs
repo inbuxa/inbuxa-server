@@ -85,14 +85,17 @@ impl<T: AsyncRead + AsyncWrite + Unpin> SmtpClient<T> {
         mechanism: u64,
         credentials: &Credentials,
     ) -> ClientResult<()> {
+        // inbuxa: the raw output events show the command, never the
+        // credentials (the relay's password or token)
         let mut reply = if (mechanism & (AUTH_PLAIN | AUTH_XOAUTH2 | AUTH_OAUTHBEARER)) != 0 {
-            self.cmd(
+            self.secret_cmd(
                 format!(
                     "AUTH {} {}\r\n",
                     mechanism.to_mechanism(),
                     encode_credentials(credentials, mechanism, "")?,
                 )
                 .as_bytes(),
+                format!("AUTH {} [redacted]\r\n", mechanism.to_mechanism()),
             )
             .await?
         } else {
@@ -104,12 +107,13 @@ impl<T: AsyncRead + AsyncWrite + Unpin> SmtpClient<T> {
             match reply.code() {
                 334 => {
                     reply = self
-                        .cmd(
+                        .secret_cmd(
                             format!(
                                 "{}\r\n",
                                 encode_credentials(credentials, mechanism, reply.message())?
                             )
                             .as_bytes(),
+                            "[redacted]\r\n".to_string(),
                         )
                         .await?;
                 }
@@ -457,6 +461,25 @@ impl<T: AsyncRead + AsyncWrite + Unpin> SmtpClient<T> {
         .map_err(|_| ClientError::Timeout)?
     }
 
+    /// inbuxa: a command that carries credentials: the raw output event
+    /// shows `shown` instead.
+    async fn secret_cmd(&mut self, cmd: &[u8], shown: String) -> ClientResult<Response<String>> {
+        tokio::time::timeout(self.timeout, async {
+            trc::event!(
+                Delivery(DeliveryEvent::RawOutput),
+                SpanId = self.session_id,
+                Contents = shown,
+                Size = cmd.len()
+            );
+
+            self.stream.write_all(cmd).await?;
+            self.stream.flush().await?;
+            self.read().await
+        })
+        .await
+        .map_err(|_| ClientError::Timeout)?
+    }
+
     pub async fn write_message(&mut self, message: &[u8]) -> tokio::io::Result<()> {
         // Transparency procedure
         let mut is_cr_or_lf = false;
@@ -770,5 +793,93 @@ pub(crate) fn from_error_details(err: &Error) -> trc::Error {
         Error::RateLimited => event.details("Rate Limited"),
         Error::ConcurrencyLimited => event.details("Concurrency Limited"),
         Error::Io(err) => event.details("I/O Error").reason(err),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trc::{
+        Collector, EventType, Key, Value,
+        ipc::subscriber::{Interests, SubscriberBuilder},
+    };
+
+    const SESSION_ID: u64 = 0x5ec7_a07b;
+
+    // inbuxa: the relay's password never shows in the raw output events,
+    // in an initial response or in a 334 continuation
+    #[tokio::test]
+    async fn auth_credentials_stay_out_of_raw_output() {
+        let event = EventType::Delivery(DeliveryEvent::RawOutput);
+        let mut interests = Interests::default();
+        interests.set(event);
+        let id = "outbound-auth-raw-output".to_string();
+        let (_, mut rx) = SubscriberBuilder::new(id.clone())
+            .with_interests(interests.clone())
+            .with_lossy(false)
+            .register();
+        Collector::union_interests(interests);
+
+        let (client, mut server) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            let mut received = String::new();
+            for reply in [
+                &b"235 2.7.0 ok\r\n"[..],
+                b"334 VXNlcm5hbWU6\r\n",
+                b"334 UGFzc3dvcmQ6\r\n",
+                b"235 2.7.0 ok\r\n",
+            ] {
+                let mut buf = vec![0; 1024];
+                let n = server.read(&mut buf).await.unwrap();
+                received.push_str(std::str::from_utf8(&buf[..n]).unwrap());
+                server.write_all(reply).await.unwrap();
+            }
+            received
+        });
+        let mut smtp = SmtpClient {
+            stream: client,
+            timeout: Duration::from_secs(10),
+            session_id: SESSION_ID,
+        };
+        let credentials = Credentials::Basic {
+            username: "relay-user".into(),
+            secret: "hunter2-relay".into(),
+            mfa_token: None,
+        };
+        smtp.auth(AUTH_PLAIN, &credentials).await.unwrap();
+        smtp.auth(AUTH_LOGIN, &credentials).await.unwrap();
+        let sent = server.await.unwrap();
+        // What went over the wire is unchanged
+        let plain = general_purpose::STANDARD.encode("\0relay-user\0hunter2-relay");
+        let password = general_purpose::STANDARD.encode("hunter2-relay");
+        assert!(sent.contains(&plain) && sent.contains(&password), "{sent}");
+
+        let mut shown = Vec::new();
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while shown.len() < 4 && std::time::Instant::now() < until {
+            if let Ok(Some(events)) =
+                tokio::time::timeout(Duration::from_millis(200), rx.recv()).await
+            {
+                for event in events {
+                    if event.value_as_uint(Key::SpanId) == Some(SESSION_ID)
+                        && let Some(Value::String(contents)) = event.value(Key::Contents)
+                    {
+                        shown.push(contents.to_string());
+                    }
+                }
+            }
+        }
+        Collector::remove_subscriber(id);
+        Collector::reload();
+
+        assert_eq!(
+            shown,
+            [
+                "AUTH PLAIN [redacted]\r\n",
+                "AUTH LOGIN\r\n",
+                "[redacted]\r\n",
+                "[redacted]\r\n"
+            ]
+        );
     }
 }
