@@ -18,10 +18,24 @@ UDP answer.
 
 ## Changes
 
-One: in `hickory-resolver/src/name_server.rs`, `let h3` is gated on
-`__h3` instead of `__tls`, so a build with TLS but without HTTP/3 (ours)
-no longer warns about an unused variable. hickory's `main` has the same
-line; `release/0.26` doesn't yet. Drop it when re-vendoring past it.
+- `hickory-resolver/src/name_server.rs`: `let h3` is gated on `__h3`
+  instead of `__tls`, so a build with TLS but without HTTP/3 (ours) no
+  longer warns about an unused variable. hickory's `main` has the same
+  line; `release/0.26` doesn't yet. Drop it when re-vendoring past it.
+- `hickory-net/Cargo.toml`: drops ten dependencies its code never names,
+  left over from when it was split out of `hickory-proto`: `aws-lc-rs`,
+  `bitflags`, `cfg-if`, `idna`, `ipnet`, `pin-project-lite`, `ring`,
+  `rustls-pki-types`, `tinyvec` and `url`, and the feature entries that
+  turned them on (`dep:` and `aws-lc-rs/…` in `dnssec-aws-lc-rs`,
+  `dnssec-ring`, `__dnssec` and `__quic`; `url/serde` in `serde`). The
+  `aws-lc-rs` and `ring` features are still set: each `dnssec-*` feature
+  turns on `hickory-proto`'s, which asks for the same ones.
+- `hickory-resolver/Cargo.toml`: drops `cfg-if`, `quinn`, `tokio-rustls`
+  and `webpki-roots`, which only `hickory-net` uses, and their entries in
+  `__quic`, `__tls`, `quic-aws-lc-rs`, `quic-ring` and `webpki-roots`. Each
+  of those features still turns on `hickory-net`'s, which asks for the
+  same crate features. The `webpki-roots` feature stays: the code checks
+  it.
 
 Otherwise each directory is `cargo package --no-verify` of that commit (the
 manifest normalized, so it builds outside hickory's workspace), without
@@ -43,4 +57,6 @@ carries these fixes, re-vendor: clone the branch at the new commit, run
 hickory-resolver`, unpack each `.crate` here, and drop `Cargo.lock` and
 `Cargo.toml.orig`. If the version changes, Cargo stops using these copies
 and only warns that the patch went unused, so check `Cargo.lock` has no
-`hickory-*` entry with a `source` line. Update the commit above.
+`hickory-*` entry with a `source` line. Update the commit above, and
+repeat the changes above that the new commit still needs (`cargo machete`
+in each directory lists the manifest ones).

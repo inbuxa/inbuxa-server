@@ -61,8 +61,6 @@ denylist = [
 
 [features]
 __dnssec = [
-    "dep:bitflags",
-    "dep:rustls-pki-types",
     "dep:time",
     "dep:lru-cache",
     "dep:parking_lot",
@@ -79,7 +77,6 @@ __https = [
 ]
 __quic = [
     "dep:bytes",
-    "dep:pin-project-lite",
     "dep:quinn",
 ]
 __tls = [
@@ -90,14 +87,10 @@ __tls = [
 ]
 default = ["tokio"]
 dnssec-aws-lc-rs = [
-    "dep:aws-lc-rs",
-    "aws-lc-rs/aws-lc-sys",
-    "aws-lc-rs/ring-io",
     "hickory-proto/dnssec-aws-lc-rs",
     "__dnssec",
 ]
 dnssec-ring = [
-    "dep:ring",
     "hickory-proto/dnssec-ring",
     "__dnssec",
 ]
@@ -129,10 +122,7 @@ quic-ring = [
     "__quic",
 ]
 rustls-platform-verifier = ["dep:rustls-platform-verifier"]
-serde = [
-    "dep:serde",
-    "url/serde",
-]
+serde = ["dep:serde"]
 tls-aws-lc-rs = [
     "tokio-rustls/aws-lc-rs",
     "__tls",
@@ -156,22 +146,9 @@ path = "src/lib.rs"
 [dependencies.async-trait]
 version = "0.1.43"
 
-[dependencies.aws-lc-rs]
-version = "1.12.3"
-features = ["prebuilt-nasm"]
-optional = true
-default-features = false
-
-[dependencies.bitflags]
-version = "2.4.1"
-optional = true
-
 [dependencies.bytes]
 version = "1"
 optional = true
-
-[dependencies.cfg-if]
-version = "1"
 
 [dependencies.data-encoding]
 version = "2.2.0"
@@ -222,28 +199,12 @@ default-features = false
 version = "1.1"
 optional = true
 
-[dependencies.idna]
-version = "1.0.3"
-features = [
-    "alloc",
-    "compiled_data",
-]
-default-features = false
-
-[dependencies.ipnet]
-version = "2.11.0"
-default-features = false
-
 [dependencies.lru-cache]
 version = "0.1.2"
 optional = true
 
 [dependencies.parking_lot]
 version = "0.12"
-optional = true
-
-[dependencies.pin-project-lite]
-version = "0.2"
 optional = true
 
 [dependencies.quinn]
@@ -263,11 +224,6 @@ features = [
 ]
 default-features = false
 
-[dependencies.ring]
-version = "0.17"
-features = ["std"]
-optional = true
-
 [dependencies.rustls]
 version = "0.23.23"
 features = [
@@ -277,10 +233,6 @@ features = [
 ]
 optional = true
 default-features = false
-
-[dependencies.rustls-pki-types]
-version = "1.10"
-optional = true
 
 [dependencies.rustls-platform-verifier]
 version = "0.7"
@@ -303,10 +255,6 @@ default-features = false
 version = "0.3"
 optional = true
 
-[dependencies.tinyvec]
-version = "1.1.1"
-features = ["alloc"]
-
 [dependencies.tokio]
 version = "1.36"
 features = [
@@ -323,10 +271,6 @@ default-features = false
 
 [dependencies.tracing]
 version = "0.1.30"
-default-features = false
-
-[dependencies.url]
-version = "2.5.4"
 default-features = false
 
 [dependencies.webpki-roots]
