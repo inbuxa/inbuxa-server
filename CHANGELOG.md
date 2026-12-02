@@ -97,6 +97,48 @@ and coordinator back ends that were never in the shipped build are gone.
   back end first. A setting that still names one fails with an error
   naming the back end, and the console can replace it.
 
+## [2026.12.2] - 2026-12-02
+
+2026.11.30 with the 27.1 freeze review's fixes that apply to the 2026
+line. The same fixes are in 27.1-rc.53.
+
+### Changed
+- Logs, live tracing and every telemetry output leave out HTTP bodies and
+  mask credentials: sign-in commands, bearer values, webhook, feed and
+  header secrets, URL query strings, and DNS provider and Azure SAS
+  secrets. Stored hashes, passwords and TOTP seeds stay out of directory
+  errors. (#777)
+- The release jobs pin the binfmt image they run privileged. (#777)
+
+### Fixed
+- IMAP: a delegate below full rights can't MOVE mail out of a locked
+  account. (#777)
+- ManageSieve: each command is checked against the state it runs in.
+  (#777)
+- JMAP sharing: changing who has a mailbox needs the Share right however
+  the change is sent; a sub-mailbox a sharee creates is shared only as its
+  parent allows; a sharee deletes a message only with the right on all its
+  mailboxes. A malformed request is answered with why, not with the
+  request. (#777)
+- Accounts: a failed account lookup stops a legal-hold delete instead of
+  allowing it; a tenant administrator can't undo a server administrator's
+  lock; a recovery administrator's token ends with recovery mode; the
+  setup bootstrap step runs once. (#777)
+- Scheduled reports: a CSV cell that starts like a formula is kept as
+  text. (#777)
+- No longer panics: SCIM filters, PATCH paths and the attributes parameter
+  with an accented letter; a compressed P-256 web push key; a malformed
+  DTSTART on a deleted event. OIDC fetches a provider's keys at most once
+  per interval for unknown key ids. (#777)
+
+### Before you upgrade
+- 2026.11.30 to 2026.12.2 rolls like any update, with no store layout
+  step.
+- A secret read from a server file must be a regular file of at most
+  1 MiB. A symbolic link to one still works, so mounted Kubernetes and
+  Docker secrets are unaffected; a directory, a device or a larger file
+  now fails with an error that says so.
+
 ## [27.1-rc.52] - 2026-11-30
 
 27.1-rc.51 with security fixes (three high, two medium) from the 27.1
@@ -138,6 +180,47 @@ Medium
 ### Before you upgrade
 - 27.1-rc.51 to 27.1-rc.52 rolls like any update, with no store layout
   step.
+- A tenant-owned DNS provider whose secret reads from a server file or
+  environment variable stops working; enter the secret itself.
+
+## [2026.11.30] - 2026-11-30
+
+2026.11.26 with security fixes (three high, two medium) and one logging
+fix. 2026.9.20 to 2026.11.26 are affected, and so is 27.1 up to and
+including 27.1-rc.51. The same fixes are in 27.1-rc.52.
+
+### Security
+High
+- Mail parsing: a message whose parts named multipart boundaries that
+  never appear made the parser search to the end of the message once per
+  part. Anyone could send one to port 25 and hold the server's workers
+  for minutes. The search now stops at the enclosing part's boundary.
+  (GHSA-qv3r-5hg8-f7h9, #671)
+- Mail parsing: a multipart boundary tens of thousands of characters long
+  made every boundary search cost the body length times the boundary
+  length. A boundary over 256 characters is now ignored and its part read
+  as text; the standard allows 70. (GHSA-hgqx-pfrq-3783, #671)
+- Mail parsing: Content-Type and Content-Disposition parameters split into
+  many pieces (RFC 2231) were joined in quadratic time. They are now
+  joined once per parameter, with the same result. (GHSA-x7rr-5wx9-9rr3, #671)
+
+Medium
+- Multi-tenancy: a tenant administrator could point a DNS provider's
+  secret at a file or environment variable on the server, and the server
+  read it and sent it to the provider's endpoint. A tenant's account can
+  no longer add a file or environment-variable secret to any object, and
+  a tenant's DNS provider can't use one. (GHSA-h6vc-57m4-324p, #671)
+- Calendar: an event listing the same hour and minute thousands of times
+  made its invitation text grow without limit and could run the server
+  out of memory. Repeated times are now dropped first. (GHSA-7h72-vchc-q4jv,
+  #671)
+
+### Fixed
+- Spam filter: DNSBL events named the full query name, which for lists
+  that take an access key in the name (Spamhaus DQS) wrote the key into
+  logs, live tracing and exporters. The events now name the list. (#668)
+
+### Before you upgrade
 - A tenant-owned DNS provider whose secret reads from a server file or
   environment variable stops working; enter the secret itself.
 
@@ -203,6 +286,18 @@ candidate before the 27.1 feature freeze on 1 December.
 ### Before you upgrade
 - 27.1-rc.48 to 27.1-rc.49 rolls like any update, with no store layout
   step.
+
+## [2026.11.26] - 2026-11-26
+
+2026.11.25 with one OAuth fix. The same fix is in 27.1-rc.49.
+
+### Security
+- OAuth: with `requireClientRegistration` off, a registered client's
+  redirect URI wasn't checked against its registration, so the code for a
+  public registered client, such as the web interface's, could be sent to
+  any https address. A registered client's redirect is now always checked;
+  the setting only lets through clients nobody registered. The setting is
+  on by default. (#652)
 
 ## [27.1-rc.48] - 2026-11-25
 
@@ -288,6 +383,74 @@ Low
   maximum length. (#631)
 - Accounts: destroying an account now also removes its spam training
   samples and the message bodies they held. (#631)
+
+### Upgrading
+- Tenant domains: certificate names must be the domain or names under a
+  domain or alias the tenant has proven. A new tenant domain gets its
+  certificate once it is verified: save its certificate settings again
+  after verifying. A tenant domain already saved with another name in its
+  certificate list must have that name removed before any other change to
+  it saves.
+- OAuth: if a tenant registered a client under one of the server's own
+  client ids, the server leaves it alone and logs an error at start-up,
+  and that front end stays unregistered until you delete the tenant's
+  client.
+- OAuth sign-in with an app password now fails like a wrong password; the
+  reason is in the server log.
+- Queue: a tenant that didn't send a message, and doesn't hold every
+  recipient, can no longer change its priority or envelope id, and sees
+  0.0.0.0 as the address it came from.
+- Cluster: upgrade every node together. During a rolling upgrade an older
+  node drops the new cache message, and signed-in accounts on it can keep
+  a removed default-role permission until their session cache expires.
+
+## [2026.11.25] - 2026-11-25
+
+2026.11.24.2 with security fixes (two high, four medium, two low, and two
+smaller hardening fixes). 2026.9.20 to 2026.11.24.2 are affected, and so is
+27.1 up to and including 27.1-rc.46. The same fixes are in 27.1-rc.47.
+
+### Security
+High
+- OAuth: a tenant administrator could register a client and use the real
+  sign-in page to get full-access tokens for accounts in other tenants or
+  for the server administrator. A client a tenant owns now signs in,
+  approves devices for and refreshes tokens for that tenant's accounts
+  only, and the server's own client ids can't be taken by a tenant.
+  (GHSA-3xqc-x8f6-2242, #632)
+- OAuth: an app password or API key could sign in on the OAuth and device
+  pages without the second factor and get a token for the whole account.
+  Those pages now take only the account's password or a passkey.
+  (GHSA-v596-p29h-9jfq, #632)
+
+Medium
+- Multi-tenancy: a tenant administrator could see every recipient of a
+  queued message with one recipient on its domains, Bcc included, and
+  download, cancel or delete it. A tenant now has the whole message only
+  when its own person sent it or every recipient is its own; otherwise it
+  sees and manages its own recipients only. (GHSA-v6rf-rr22-4mfr, #632)
+- Multi-tenancy: a tenant's domain could name the server's host or another
+  tenant's domain in its certificate. A tenant domain's certificate names
+  must now be the domain or names under the tenant's proven domains.
+  (GHSA-5wcm-3mfx-xpfx, #632)
+- IMAP and ManageSieve: a request of many tiny tokens held up to 34 times
+  the request size limit in memory. Every token now counts its memory.
+  (GHSA-9rvj-p5hr-wxh4, #632)
+- Settings: config.json, which holds the data store password, was written
+  readable by everyone on most installs. It is now written 0600 and
+  replaced in one step. (GHSA-g9xf-p2pw-hpvp, #632)
+
+Low
+- Roles: removing a permission from a default role didn't reach signed-in
+  accounts until their session cache expired. It now does at once, on
+  every node. (GHSA-m3qr-2hvr-5v7m, #632)
+- Milter: a header that wasn't valid UTF-8 reached the milter empty. It is
+  now sent as the bytes it arrived as. (GHSA-r8wh-mrj5-rjch, #632)
+- IMAP: CREATE and RENAME now refuse a mailbox name over the maximum
+  length even when it has no "/". JMAP now accepts a name of exactly the
+  maximum length. (#632)
+- Accounts: destroying an account now also removes its spam training
+  samples and the message bodies they held. (#632)
 
 ### Upgrading
 - Tenant domains: certificate names must be the domain or names under a
@@ -580,6 +743,124 @@ Search, cluster and recovery:
   step.
 
 
+## [2026.11.24.2] - 2026-11-24
+
+2026.11.24.1 with a build fix. 2026.11.24.1's binaries and images could
+not be built, so 2026.11.24.2 is the first release that carries its
+security fixes (see 2026.11.24.1 below).
+
+### Fixed
+- Build: the EventSource session check made the stream's body lose `Sync`
+  with the SQL and Redis store backends, so the release build failed. The
+  check now runs as its own task, and CI builds those backends. (#624)
+
+## [2026.11.24.1] - 2026-11-24
+
+2026.11.24 with security fixes from security reviews (one high,
+eleven medium, two low). 2026.9.20 to 2026.11.24 are affected, and so is 27.1
+up to and including 27.1-rc.44. The same fixes are in 27.1-rc.45.
+
+### Security
+High
+- Mail protocols: a client that sent commands and then stopped reading
+  kept its SMTP, IMAP, POP3 or ManageSieve session, and its place under the
+  connection limit, open forever. A session whose answer makes no progress
+  for the session's timeout is now closed. (GHSA-w5xx-gxq9-2vpv, #618)
+
+Medium
+- HTTP: any web page could get its visitors' addresses banned from every
+  service with images whose URLs are too long to parse. Requests refused
+  as too large (414, 431) no longer count toward the scan ban.
+  (GHSA-5xw5-x276-jfqr, #618)
+- HTTP: any web page could post wrong passwords to the sign-in API from
+  its visitors' browsers and get them banned. `/api/auth` now accepts
+  only `application/json` and answers anything else with 415. (GHSA-j4p4-p27c-rxqq, #618)
+- JMAP: a signed-in user could make the server read far past its request
+  limit. Request bodies stop at the request size limit, also for accounts
+  with unlimited uploads; a WebSocket message over it is closed with code
+  1009; only the first KiB of a push error body is read.
+  (GHSA-4552-7cpj-q8xw, #618)
+- Security: an IPv6 client could change address within its /64 to walk
+  past bans and rate limits. IPv6 clients are now counted and banned by
+  their /64, and a network ban added at runtime works at once.
+  (GHSA-6wwx-hx9h-h77q, #618)
+- Sign-in: failures on a login whose bytes spell an IP address counted
+  toward that address, so anyone could make its owner's next typo ban
+  them. Login and recipient counts now have keys of their own.
+  (GHSA-7pg4-qvq9-wh3m, #618)
+- IMAP: one command could keep a core busy for minutes, or one FETCH hold
+  hundreds of copies of a message. Extreme FETCH, SEARCH, flag and
+  sequence-set requests are refused with BAD, and a FETCH answer over four
+  times the message size stops with NO [LIMIT]. (GHSA-95gr-gfhg-8vrx, #618)
+- Sign-in: very long passwords could keep the CPU busy against SHA-crypt
+  and MD5-crypt hashes. A password over 1,024 bytes fails before any hash
+  runs, and can't be set. (GHSA-8hjh-58j2-27q6, #618)
+- Sessions: open IMAP, POP3, ManageSieve, SMTP submission, EventSource and
+  WebSocket sessions kept working after a password change, lock or loss
+  of access. They now end at the next command,
+  and streams end at once on a password change. (GHSA-r7c2-rhj2-h98x, #618)
+- Sieve: `reject` sent its notice to the return path, which anyone can
+  forge. A notice now goes only to a verified sender (signed in, SPF pass,
+  or mail this server generated); other rejected mail is discarded and
+  the discard is logged. (GHSA-pr42-7c58-rf2c, #618)
+- Calendar: one scheduling message could keep the server busy and grow
+  stored events. An object holds at most 32 time zone definitions, time
+  zones are merged in one pass, and at most four iMIP parts of a message
+  are processed. (GHSA-rc52-h8j5-h3v4, #618)
+- JMAP: any signed-in user could store uploads under another account and
+  use up its upload limits. `/jmap/upload/{accountId}` now answers 403
+  unless the user owns, belongs to or may impersonate that account.
+  (GHSA-p623-3g53-v7mc, #618)
+
+Low
+- Logs: the log viewer read every file in the Log tracer's directory. It
+  now reads only the tracer's own files. (GHSA-qqh8-qvfv-rxp9, #618)
+- Sieve: `+` built strings past the maximum variable size, and `enclose`
+  dropped Received headers, so enclose-and-redirect loops skipped the hop
+  limit. Both fixed. (GHSA-6mcv-hhxv-jq24, #618)
+
+### Changed
+- SMTP: at most five different EHLO domains per session; the sixth gets
+  421. (#618)
+- SMTP: an unparseable line gets exactly one reply; the rest of the line
+  is never run as a command. (#618)
+- SMTP: mailing-list expansion is linear in the list size, and a repeated
+  RCPT TO for a list already expanded isn't expanded again. (#618)
+- Audit: OAuth and directory-token sign-ins are logged as auth.success.
+  (#618)
+- Accounts: destroying an account removes all of its search index
+  entries. (#618)
+
+### Upgrading
+- 2026.11.24 to 2026.11.24.1 updates like any 2026.x release, with no store
+  layout step.
+- IPv6 bans now cover the whole /64, and lifting one lifts the /64.
+  Allowed IPs still win.
+- Sieve `reject` on mail from a sender that isn't verified discards it
+  without a notice. On listeners where SPF is off, such as LMTP, every
+  reject becomes a silent discard.
+- Scripts that post to `/api/auth` must send
+  `Content-Type: application/json`.
+- Passwords longer than 1,024 bytes can no longer be used or set.
+- Per-login and per-recipient failure counts start over once.
+
+## [2026.11.24] - 2026-11-24
+
+2026.11.23.1 with two bug fixes from the 27.1 bug sweep, for data loss and
+DKIM signing. Both are also in 27.1-rc.44.
+
+### Fixed
+- IMAP: when SELECT or EXAMINE fails, no mailbox is left selected, so a
+  following CLOSE or EXPUNGE can no longer remove messages from the
+  mailbox that was open before. (#540, #612)
+- DKIM: automatic key rotation keeps the replaced key's settings (signed
+  headers, canonicalization, AUID, expiry, reporting, third-party signing,
+  DKIM2 flags) instead of resetting them to defaults. (#534, #612)
+
+### Upgrading
+- 2026.11.23.1 to 2026.11.24 updates like any 2026.x release, with no store
+  layout step.
+
 ## [27.1-rc.43] - 2026-11-23
 
 27.1-rc.42 with security fixes from an internal security review (two high,
@@ -645,6 +926,76 @@ Medium
   grants tokens once. (#573)
 - A tenant's OIDC directory checks the URLs the provider's discovery
   document names before it sends anything to them. (#573)
+
+### Upgrading
+- Device-flow clients registered with a secret must now send it to
+  `/auth/device` and with the device-code token request.
+
+## [2026.11.23.1] - 2026-11-23
+
+2026.11.23 with security fixes from an internal security review (two high,
+three medium). 2026.9.20 to 2026.11.23 are affected, and so is 27.1 up to
+and including 27.1-rc.42. The same fixes are in 27.1-rc.43.
+
+### Security
+High
+- DNS: a sender's SPF record could hide another domain's DMARC policy and
+  DKIM keys. TXT lookups were cached by name only, so naming
+  `_dmarc.<domain>` or a DKIM key name in an SPF `include:`, `redirect=` or
+  `exp=` made that domain's policy or key look missing, and mail spoofing a
+  `p=reject` domain was accepted. Failed lookups are no longer cached.
+  (GHSA-2h94-5pr4-7q3w, #578)
+- Roles: anyone allowed to create or change roles could make the
+  administrator role a parent of a role they hold, and become an
+  administrator. A role's parents now count toward the permissions needed
+  to create or change it, and a parent from another tenant is refused.
+  (GHSA-rv5j-gmx8-8mjx, #578)
+
+Medium
+- Sieve: an incoming Subject could add header lines to out-of-office
+  replies, which the server signs and sends. Header values in vacation
+  replies, notifications and enclosed messages no longer keep line breaks
+  or control characters. (GHSA-9v39-p3px-g58p, #578)
+- HTTP: any web page could get its visitors' addresses banned from every
+  service by linking to a scan-ban path such as `/x.php`. Requests the
+  browser marks as caused by another site no longer bring a ban.
+  (GHSA-78p8-qv5v-wpjj, #578)
+- Sign-in: anyone who knew a login name could make its owner's next typo
+  ban the owner's address. When a login's failures go over the limit, only
+  the address that took it over is banned, and only until the count starts
+  over. (GHSA-vf25-5gq2-f3cp, #578)
+
+### Changed
+- OAuth: a self-registered client asking for a device code gets only the
+  scopes it registered for, as with an authorization code. (#578)
+- Sieve: a notify mailto link with an invalid header name or a line break
+  in an address is refused. (#578)
+
+### Upgrading
+- A role manager can no longer change a role that inherits permissions
+  they don't hold themselves.
+- Sieve scripts with a literal notify mailto link that has an invalid
+  header name no longer compile.
+
+## [2026.11.23] - 2026-11-23
+
+2026.11.20.2 with a security fix from a private security review (medium)
+and two hardening changes. 2026.9.20 to 2026.11.20.2 are affected, and so
+is 27.1 up to and including 27.1-rc.41. The same fixes are in 27.1-rc.42.
+
+### Security
+Medium
+- OAuth: the device grant didn't authenticate confidential clients. A
+  device code could be requested and, once a user approved it, redeemed in
+  a confidential client's name with its client id alone. Both device
+  endpoints now ask for the client's secret, in the body or over HTTP
+  Basic. (GHSA-fwvh-2466-qmjg, #574)
+
+### Changed
+- OAuth: an authorization code or device code sent several times at once
+  grants tokens once. (#574)
+- A tenant's OIDC directory checks the URLs the provider's discovery
+  document names before it sends anything to them. (#574)
 
 ### Upgrading
 - Device-flow clients registered with a secret must now send it to
@@ -920,6 +1271,82 @@ and alerts for Kubernetes, and signed images with SBOMs.
 ### Upgrading
 - Nothing special: 27.1-rc.33 to 27.1-rc.34 rolls like any update, with no
   store layout step.
+
+## [2026.11.20.2] - 2026-11-20
+
+2026.11.20.1 with two fixes to restoring a store export. The same fixes
+are in 27.1-rc.34.
+
+### Fixed
+- An import into a fresh store refused to run, since 2026.11.9.1: the
+  import took the records every start writes for data already in the
+  store. (#520)
+- An import put blobs into the data store even when the imported settings
+  name another blob store (S3, say), so the restored server couldn't find
+  them. Blobs now go into the blob store the imported settings name.
+  (#520)
+
+### Upgrading
+- 2026.11.20.1 to 2026.11.20.2 updates like any 2026.x patch.
+
+## [2026.11.20.1] - 2026-11-20
+
+2026.11.20 with 2 security fixes from a private security review (1 high,
+1 medium) and one hardening change. 2026.x up to and including 2026.11.20
+is affected. The same fixes are in 27.1-rc.37.
+
+### Security
+High
+- WebDAV: an uploaded HTML or SVG file ran as a page of the server's
+  origin when opened in a browser. Every WebDAV file answer now carries
+  `Content-Security-Policy: default-src 'none'; frame-ancestors 'none';
+  sandbox` and `nosniff`; only raster images, audio, video and plain text
+  are shown inline, everything else downloads. (GHSA-v4c6-686h-h927, #512)
+
+Medium
+- Multi-tenancy: a tenant administrator could make the server send
+  requests to internal addresses through an ACME or DNS provider. A
+  tenant's providers now reach only public addresses (HTTPS for ACME and
+  HTTP-based DNS providers), RFC 2136 servers must be public, and fields
+  built into URLs must be plain names. ACME errors carry only the problem
+  type and detail. (GHSA-qmc9-xcrm-w836, #512)
+
+### Changed
+- A tenant's OIDC directory reaches only public HTTPS addresses,
+  discovered endpoints included. (#512)
+
+### Upgrading
+- WebDAV: HTML, SVG, XML, PDF and untyped files now download instead of
+  opening in the browser.
+- Tenant-owned ACME providers, DNS providers and OIDC directories at a
+  private, loopback or plain-HTTP address stop working; move them to a
+  public HTTPS address, or have a server administrator own them.
+
+## [2026.11.20] - 2026-11-20
+
+### Security
+High
+- Multi-tenancy: a tenant administrator could add any domain name, as a
+  domain or as an alias, and the server then delivered mail that its other
+  accounts sent to that name into the tenant. Names a tenant adds now have
+  to be verified first, as described below. (GHSA-rvw7-gvh9-mx8g, #504)
+
+### Changed
+- Multi-tenancy: a domain name a tenant administrator adds, as a new
+  domain, a rename or an alias, has to be verified before the server uses
+  it. The tenant publishes a TXT record at `_inbuxa-verification.<name>`
+  with `inbuxa-verification=<token>` (the domain's `verificationToken`),
+  then takes the name off the domain's `unverifiedNames`. Until then the
+  name takes no mail and gives no addresses to send as. Names a server
+  administrator adds need no record. Every name, aliases included, counts
+  toward the tenant's `maxDomains`. (#504)
+
+### Upgrading
+- Domain names saved before this version are kept as they are, verified.
+  If tenant administrators can manage domains on your server, review the
+  domains and aliases your tenants have added.
+- Domains are stored in a new format version; an upgrade to 27.1 reads them
+  back the same.
 
 ## [27.1-rc.33] - 2026-11-19
 
@@ -1283,6 +1710,205 @@ Found by Coffey Labs.
   `inbuxa:Relay/set` (`settings/maxSmtpSessions`). An older relay ignores
   it.
 
+## [2026.11.18.3] - 2026-11-18
+
+3 security fixes from our own review of the suite (1 high, 1 medium, 1 low)
+and one hardening change. Versions up to and including 2026.11.18.2, and
+27.1-rc.1 to 27.1-rc.30, are affected. The same fixes are in 27.1-rc.31 for
+the 27.1 series.
+
+### Security
+High
+- SMTP: one unauthenticated message could stall the server through DKIM2
+  verification, which took time quadratic in a signature's s= list. DKIM2
+  is now checked only when each signature has at most 4 s= values, the
+  chain has at most 20 links and no DKIM2 field is over 64 KiB; otherwise
+  the message has no DKIM2 result. (GHSA-8wjf-95c6-c4q3, #445)
+
+Medium
+- Mail parsing: header fields had no limit, so a large header block could
+  exhaust memory. A part keeps at most 10,000 header fields and a message
+  262,144; over SMTP, more than 1,000 header fields in any part is refused
+  with `552 5.3.4`. (GHSA-mvcp-vm37-f74j, #445)
+
+Low
+- Spam filter: an off-path host could forge Pyzor replies and mark mail as
+  listed. Replies must now come from the Pyzor server queried and match the
+  request, and request ids are random. (GHSA-4q7q-hg28-7666, #445)
+
+### Changed
+- Spam filter: the URL homograph check looks up at most 10 distinct names
+  per message, each once. ARC chains of more than 20 sets, or with a field
+  over 64 KiB, are treated as broken. (#445)
+
+### Upgrading
+- A message with more than 1,000 header fields in any part is refused over
+  SMTP.
+
+## [2026.11.18.2] - 2026-11-18
+
+4 security fixes from our own review of the suite (3 high, 1 medium).
+Versions up to and including 2026.11.18.1, and 27.1-rc.1 to 27.1-rc.29, are
+affected. The same fixes are in 27.1-rc.30 for the 27.1 series.
+
+### Security
+High
+- SMTP: one unauthenticated message could stall the server through DKIM
+  verification, which took time quadratic in a signature's header list.
+  At most the first 10 signatures are now checked, a signature listing
+  more than 128 header fields is ignored, and a message with more than
+  1,000 header fields has none checked (dkim=none; refused with
+  `550 5.7.20` under strict DKIM). (GHSA-v7ww-m523-wjfj, #440)
+- Spam filter: one unauthenticated message could exhaust the server's
+  memory, since every punctuation mark became a token. At most 25,000
+  tokens per part and 100,000 per message are tokenized, and at most
+  1 MiB of HTML is parsed. (GHSA-gg2c-9hwc-59cm, #440)
+- Mail parsing: deeply nested message/rfc822 parts could overflow the
+  stack and crash the server, again on every retry. Unencoded nested
+  messages are parsed at most 20 levels deep; a deeper part is kept as an
+  attachment. mail-parser 0.11.9 is now vendored for this.
+  (GHSA-6245-jpv6-5pqm, #440)
+
+Medium
+- Mail store: a message with more than 65,535 MIME parts wrapped its
+  stored part ids, and opening it exhausted memory. Such messages are now
+  refused (`552 5.3.4` at DATA, NO on APPEND, an error from JMAP import),
+  and ones already stored show only their well-formed parts.
+  (GHSA-xm8r-p3w9-7cw8, #440)
+
+### Upgrading
+- Spam padded past the token limits hides later text from the classifier
+  and the URL checks; rules that read the text itself still see all of it.
+- A message with more than 65,535 MIME parts or nested messages is refused.
+
+## [2026.11.18.1] - 2026-11-18
+
+6 security fixes from our own review of the suite (4 high, 2 medium).
+Versions up to and including 2026.11.18, and 27.1-rc.1 to 27.1-rc.28, are
+affected. The same fixes are in 27.1-rc.29 for the 27.1 series.
+
+### Security
+High
+- SMTP: one unauthenticated message could exhaust the server's memory
+  through the DMARC check. A From header listing many addresses in
+  different domains copied the whole message once per domain. Author
+  domains are now deduplicated and checked without a copy; a From naming
+  more than ten different domains fails DMARC with no lookups, and with
+  strict DMARC verification is refused with `550 5.7.1`.
+  (GHSA-jpf9-fq33-x6m6, #432)
+- IMAP and ManageSieve: empty quoted strings (`""`) didn't count toward the
+  request size limit, so a client could grow memory without bound before
+  signing in. They now count like any other argument.
+  (GHSA-5f9w-xjcx-j9h2, #432)
+- Sieve: `replace` or `enclose` inside `foreverypart` crashed delivery on a
+  message with nested parts, and enough such messages stopped local
+  delivery for the whole node. `replace` now renumbers the remaining parts
+  and the loop goes on over them; `enclose` ends the loop it runs in.
+  (GHSA-jvv9-5xq7-64f5, #432)
+- HTTP: a client that stopped sending its body or reading its answer held
+  a listener slot forever. Such requests and connections are now dropped
+  after 60 seconds without progress. (GHSA-p33r-wr8j-hmw3, #432)
+
+Medium
+- SMTP: a signed-in user could inject SMTP commands and DSN header fields
+  through an encoded line break in ENVID or ORCPT. ENVID, ORCPT and MAIL
+  FROM `AUTH=` values that decode to anything but printable ASCII are now
+  refused with `501 5.5.4`, and ENVID and ORCPT go out as xtext.
+  (GHSA-c332-jfj8-p9w6, #432)
+- SMTP: on a listener offering AUTH without requiring it, AUTH after MAIL
+  FROM made a transaction authenticated after its sender was checked
+  anonymously. AUTH during a mail transaction is now refused with
+  `503 5.5.1` (RFC 4954). (GHSA-7xrh-5v6g-hg45, #432)
+
+### Upgrading
+- A client that sends AUTH after MAIL FROM must RSET first.
+- A From header naming more than ten different domains now fails DMARC.
+
+## [2026.11.18] - 2026-11-18
+
+7 security fixes from our own review of the suite (5 medium, 2 low) and two
+hardening changes. Versions up to and including 2026.11.17, and 27.1-rc.1 to
+27.1-rc.27, are affected. The same fixes are in 27.1-rc.28 for the 27.1
+series.
+
+### Security
+Medium
+- SCIM: a deeply nested filter could stop the server. The filter parser had
+  no nesting limit, so one request from a SCIM credential overflowed the
+  stack and ended the server process. A filter longer than 8 KiB or nested
+  more than 32 levels deep is now refused with `400 invalidFilter`
+  (`invalidPath` for a PATCH path). (GHSA-6rvx-x4wr-558j, #420)
+- Account lock: a limited administrator could lock a fuller account and
+  take over its mail by naming itself as delegate. Creating, changing and
+  ending a lock now need every permission the account has, the rule that
+  changing an account already follows. (GHSA-f3q6-j22f-7cf8, #420)
+- Mail flow: attachments in a few messages could stall the server. Each ZIP
+  or Office attachment was unpacked up to 50 MiB, with no total per message,
+  on the server's async workers. A message now gets one 10 MiB inspection
+  budget across its bodies and attachments, unpacked data included, and at
+  most 100 attachments are read; what's past either limit counts as "can't
+  be inspected". Attachments are opened only when a rule checks content, the
+  work runs off the async workers, and a failure while checking answers 451.
+  (GHSA-qfcc-2hjm-7xjh, #420)
+- DLP: files inside Office packages, renamed text files and other archives
+  went uninspected. Every file in an Office or OpenDocument package is now
+  looked at, a file with no declared text type is read as text when it
+  looks like text, and embedded objects, macro projects and non-ZIP archives
+  (gzip, 7-Zip, RAR, tar and others) count as "can't be inspected".
+  (GHSA-w2g2-f65h-wwhq, #420)
+- HTTP: the sign-in and consent pages could be framed by another site. Every
+  HTML answer (sign-in, device sign-in, RSVP, and the console and account
+  pages the server serves) now sends `X-Frame-Options: DENY`,
+  `Content-Security-Policy: frame-ancestors 'none'` and
+  `Referrer-Policy: strict-origin-when-cross-origin`. Every answer sends
+  `X-Content-Type-Options: nosniff`, and every answer on a TLS listener
+  `Strict-Transport-Security: max-age=15552000`. Headers set in
+  `http.response_headers` take precedence. (GHSA-vxfg-3rh4-wc94, #420)
+
+Low
+- Branding: `/logo` was an open redirect to a domain's or tenant's URL logo.
+  It now redirects only when a browser loads it as an image
+  (`Sec-Fetch-Dest: image`) and answers 404 otherwise; the redirect isn't
+  cached, and a logo stored as an `http:` URL is no longer used.
+  (GHSA-49j4-h9f5-6h3x, #420)
+- Mail flow: an outside sender could keep a disclaimer, such as an
+  external-sender warning, off their message by including its text.
+  Incoming mail now always gets the disclaimer; outgoing mail still skips
+  one that's already there. (GHSA-6p5j-4m95-c6qh, #420)
+
+Hardening
+- DLP: detectors no longer crash on digits from other scripts (Arabic,
+  Persian, Hindi, fullwidth). A message holding them ended the sender's
+  session; it's now checked and sent normally. (#420)
+- Autoconfig and autodiscover: answers carry
+  `Content-Security-Policy: default-src 'none'; sandbox` and
+  `X-Content-Type-Options: nosniff`, so they can't run as a page on the
+  server. (#420)
+
+Found by Coffey Labs.
+
+### Upgrading
+- After a browser has visited the server over HTTPS, it will also use HTTPS
+  for `http://<server name>:8080`. Open the plain listener by IP address, or
+  set your own `Strict-Transport-Security` in `http.response_headers` (e.g.
+  `max-age=0`) if you rely on it by name.
+- To show the server's pages in a frame (a portal, say), set your own
+  `Content-Security-Policy` with `frame-ancestors` in
+  `http.response_headers`.
+- "Can't be inspected" now covers more attachments: gzip, 7-Zip, RAR, tar,
+  xz, bzip2, zstd and CAB files, Office files with embedded objects or macros
+  (`.docm`, `.xlsm`), and attachments past a message's 10 MiB inspection
+  budget or its first 100. Rules on that condition act on them now.
+- A URL logo shows only where a browser loads `/logo` as an image, as the
+  sign-in page and the console do. Opening the link directly gives 404, and
+  browsers that don't send `Sec-Fetch-Dest` (Safari before 16.4) show the
+  built-in logo. Logos stored as `http:` URLs are no longer used; set an
+  `https:` URL or an image.
+- A role that can lock accounts can no longer lock, change the lock of, or
+  unlock an account holding permissions it lacks, administrators included.
+- SCIM filters longer than 8 KiB or nested more than 32 levels deep are
+  refused. Identity providers send far less.
+
 ## [27.1-rc.27] - 2026-11-17
 
 27.1-rc.26 with 2 security fixes from a private review of the server (1
@@ -1338,6 +1964,58 @@ The bundled inbuxa-migrate moves to 27.1-rc.15.
   dependency updates, and `export` no longer sends a message again on every
   run when the target keys it differently, as with a message carrying two
   `Message-ID` headers. (#411)
+
+## [2026.11.17] - 2026-11-17
+
+2 security fixes from a private review of the server (1 medium, 1 low), four
+hardening changes, and two DNS fixes from 27.1. All versions up to and
+including 2026.11.11, and 27.1-rc.1 to 27.1-rc.26, are affected. The same
+fixes are in 27.1-rc.27 for the 27.1 series.
+
+### Security
+Medium
+- HTTP: behind a reverse proxy, a client could choose its own address. With
+  forwarding headers trusted, the server read RFC 7239 `Forwarded` before
+  `X-Forwarded-For`, so a proxy that writes only `X-Forwarded-For` passed a
+  client's own `Forwarded` header through. It now reads one header,
+  `X-Forwarded-For` unless `INBUXA_HTTP_FORWARDED_HEADER=forwarded`, and a
+  loopback address in it counts as this host only when every hop after it
+  is loopback too. (GHSA-hxp3-8c95-4q5v, #414)
+
+Low
+- Multi-tenant: a tenant administrator could download any blob by its hash.
+  Inside a tenant, `fetchAnyBlob` now reaches only blobs the tenant holds:
+  linked by one of its accounts, or in a queued message the tenant sees.
+  Tenant queue downloads keep working. (GHSA-x596-5p95-2rm3, #414)
+
+Hardening
+- TLS: rustls-webpki 0.103.17, webpki-roots 1.0.12 and webpki-root-certs
+  1.0.12 stop trusting the distrusted emSign intermediates
+  (RUSTSEC-2026-0381, RUSTSEC-2026-0382, RUSTSEC-2026-0383).
+- Tenants: no tenant policy grants writing system Sieve scripts, which can
+  run programs as the server's user.
+- OAuth: with `requireClientRegistration` off (it's on by default), a client
+  nobody registered must use PKCE (S256) and may only redirect to a loopback
+  address or a private-use scheme (RFC 8252).
+- Downloads: a requested type that isn't a valid header value falls back to
+  `application/octet-stream`, and a response with a bad header value is a
+  500 instead of a dropped connection.
+
+These came from a private security review; thanks to its author.
+
+### Fixed
+- Deliverability: Check now skips the DNS caches, so a check right after a
+  DNS change shows the new state. (#388, from #387)
+- Automatic DNS: adding a record type to `publishRecords` on a domain already
+  set to Automatic now publishes it. (#390, from #389)
+
+### Upgrading
+- If your reverse proxy sends only RFC 7239 `Forwarded`, set
+  `INBUXA_HTTP_FORWARDED_HEADER=forwarded`; otherwise client addresses read
+  as the proxy's. nginx, Caddy and Traefik send `X-Forwarded-For` and need
+  nothing.
+- With `requireClientRegistration` off, a web application signing in by
+  OAuth has to be registered now.
 
 ## [27.1-rc.25] - 2026-11-16
 
@@ -1485,6 +2163,24 @@ of their own.
   afterwards (on RocksDB it can't open it at all), so going back means
   restoring that backup.
 - Run this with inbuxa-admin 27.1-rc.13 and inbuxa-webmail 27.1-rc.3.
+
+## [2026.11.11] - 2026-11-11
+
+1 security fix from our own review of the server (high), covering two gaps in
+legal holds. All versions up to and including 2026.11.10, and 27.1-rc.1 to
+27.1-rc.20, are affected. The same fix is in 27.1-rc.21 for the 27.1 series.
+
+### Security
+High
+- Legal hold: an account deleted while undelete still kept it wasn't fully
+  covered by a hold. Messages it had deleted before it was removed could be
+  purged on their undelete deadline (#377 on main), and its audit and journal
+  records could be purged once past their retention floor (#381 on main).
+  Both are now kept for as long as a hold covers the account.
+  (GHSA-c3c4-2c6m-ffrc, #382)
+
+### Upgrading
+- Nothing to do. Rolling back to 2026.11.10 is safe, but brings the gap back.
 
 ## [27.1-rc.19] - 2026-11-10
 
