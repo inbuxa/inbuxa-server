@@ -58,7 +58,6 @@ s3 = ["store/s3"]
 redis = ["store/redis", "coordinator/redis"]
 azure = ["store/azure"]
 nats = ["coordinator/nats"]
-zenoh = ["coordinator/zenoh"]
 dev_mode = [ "common/dev_mode", 
              "trc/dev_mode", 
              "dav/dev_mode",

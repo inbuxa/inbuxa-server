@@ -266,7 +266,6 @@ pub enum CoordinatorType {
     Disabled = 0,
     Default = 1,
     Nats = 3,
-    Zenoh = 4,
     Redis = 5,
     RedisCluster = 6,
     RedisSentinel = 7,

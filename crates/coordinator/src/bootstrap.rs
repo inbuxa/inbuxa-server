@@ -30,10 +30,6 @@ impl Coordinator {
             structs::Coordinator::Nats(nats_coordinator) => {
                 crate::backend::nats::NatsPubSub::open(nats_coordinator).await
             }
-            #[cfg(feature = "zenoh")]
-            structs::Coordinator::Zenoh(zenoh_coordinator) => {
-                crate::backend::zenoh::ZenohPubSub::open(zenoh_coordinator).await
-            }
             #[cfg(feature = "redis")]
             structs::Coordinator::Redis(redis_store) => {
                 store::backend::redis::RedisStore::open_single(redis_store)

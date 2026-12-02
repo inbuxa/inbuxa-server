@@ -393,7 +393,6 @@ pub enum Property {
     Concurrency = 304,
     Condition = 34,
     Confidence = 760,
-    Config = 873,
     ConfigName = 883,
     ConnectTimeout = 505,
     Connection = 539,

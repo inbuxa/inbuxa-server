@@ -798,7 +798,6 @@ pub enum Coordinator {
     Disabled,
     Default,
     Nats(NatsCoordinator),
-    Zenoh(ZenohCoordinator),
     Redis(RedisStore),
     RedisCluster(RedisClusterStore),
     RedisSentinel(RedisSentinelStore),
@@ -6337,11 +6336,4 @@ pub struct WebHook {
     pub events: Map<trc::EventType>,
     #[serde(rename = "eventsPolicy")]
     pub events_policy: EventPolicy,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ZenohCoordinator {
-    #[serde(rename = "config")]
-    pub config: String,
 }

@@ -10,5 +10,3 @@
 pub mod nats;
 #[cfg(feature = "redis")]
 pub mod redis;
-#[cfg(feature = "zenoh")]
-pub mod zenoh;

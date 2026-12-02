@@ -26,6 +26,7 @@ pub fn retired_backend(object_type: ObjectType, stored: &[u8]) -> Option<&'stati
         | (ObjectType::TracingStore, 2)
         | (ObjectType::MetricsStore, 2) => Some("FoundationDB"),
         (ObjectType::Coordinator, 2) => Some("Kafka"),
+        (ObjectType::Coordinator, 4) => Some("Zenoh"),
         _ => None,
     }
 }
@@ -66,6 +67,10 @@ mod tests {
         assert_eq!(
             retired_backend(ObjectType::Coordinator, &stored(2)),
             Some("Kafka")
+        );
+        assert_eq!(
+            retired_backend(ObjectType::Coordinator, &stored(4)),
+            Some("Zenoh")
         );
         assert_eq!(retired_backend(ObjectType::BlobStore, &[]), None);
         assert!(

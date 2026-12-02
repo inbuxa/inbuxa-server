@@ -2407,6 +2407,3 @@ httpAuth = ["credential"]
 httpHeaders = ["credential"]
 signatureKey = ["credential"]
 url = ["network"]
-
-[object."x:ZenohCoordinator"]
-default = "none"

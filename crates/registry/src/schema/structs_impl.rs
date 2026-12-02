@@ -5752,7 +5752,6 @@ impl ObjectImpl for Coordinator {
             Coordinator::Disabled => true,
             Coordinator::Default => true,
             Coordinator::Nats(inner) => inner.validate(errors),
-            Coordinator::Zenoh(inner) => inner.validate(errors),
             Coordinator::Redis(inner) => inner.validate(errors),
             Coordinator::RedisCluster(inner) => inner.validate(errors),
             Coordinator::RedisSentinel(inner) => inner.validate(errors),
@@ -5781,10 +5780,6 @@ impl Pickle for Coordinator {
                 3u16.pickle(out);
                 inner.pickle(out);
             }
-            Coordinator::Zenoh(inner) => {
-                4u16.pickle(out);
-                inner.pickle(out);
-            }
             Coordinator::Redis(inner) => {
                 5u16.pickle(out);
                 inner.pickle(out);
@@ -5805,7 +5800,6 @@ impl Pickle for Coordinator {
             0 => Some(Coordinator::Disabled),
             1 => Some(Coordinator::Default),
             3 => Pickle::unpickle(stream).map(Coordinator::Nats),
-            4 => Pickle::unpickle(stream).map(Coordinator::Zenoh),
             5 => Pickle::unpickle(stream).map(Coordinator::Redis),
             6 => Pickle::unpickle(stream).map(Coordinator::RedisCluster),
             7 => Pickle::unpickle(stream).map(Coordinator::RedisSentinel),
@@ -5832,13 +5826,6 @@ impl IntoValue for Coordinator {
                 obj.as_object_mut()
                     .unwrap()
                     .insert_unchecked(Property::Type, JmapValue::Str("Nats".into()));
-                obj
-            }
-            Coordinator::Zenoh(obj) => {
-                let mut obj = obj.into_value();
-                obj.as_object_mut()
-                    .unwrap()
-                    .insert_unchecked(Property::Type, JmapValue::Str("Zenoh".into()));
                 obj
             }
             Coordinator::Redis(obj) => {
@@ -5877,7 +5864,6 @@ impl RegistryJsonPatch for Coordinator {
                 CoordinatorType::Disabled => *self = Coordinator::Disabled,
                 CoordinatorType::Default => *self = Coordinator::Default,
                 CoordinatorType::Nats => *self = Coordinator::Nats(Default::default()),
-                CoordinatorType::Zenoh => *self = Coordinator::Zenoh(Default::default()),
                 CoordinatorType::Redis => *self = Coordinator::Redis(Default::default()),
                 CoordinatorType::RedisCluster => {
                     *self = Coordinator::RedisCluster(Default::default())
@@ -5891,7 +5877,6 @@ impl RegistryJsonPatch for Coordinator {
             Coordinator::Disabled => pointer.assert_eof(),
             Coordinator::Default => pointer.assert_eof(),
             Coordinator::Nats(inner) => inner.patch(pointer, value),
-            Coordinator::Zenoh(inner) => inner.patch(pointer, value),
             Coordinator::Redis(inner) => inner.patch(pointer, value),
             Coordinator::RedisCluster(inner) => inner.patch(pointer, value),
             Coordinator::RedisSentinel(inner) => inner.patch(pointer, value),
@@ -5905,7 +5890,6 @@ impl Coordinator {
             Coordinator::Disabled => CoordinatorType::Disabled,
             Coordinator::Default => CoordinatorType::Default,
             Coordinator::Nats(_) => CoordinatorType::Nats,
-            Coordinator::Zenoh(_) => CoordinatorType::Zenoh,
             Coordinator::Redis(_) => CoordinatorType::Redis,
             Coordinator::RedisCluster(_) => CoordinatorType::RedisCluster,
             Coordinator::RedisSentinel(_) => CoordinatorType::RedisSentinel,
@@ -47572,62 +47556,6 @@ impl RegistryJsonPropertyPatch for WebHook {
             Some(Property::Lossy) => self.lossy.patch(pointer, value),
             Some(Property::Events) => self.events.patch(pointer, value),
             Some(Property::EventsPolicy) => self.events_policy.patch(pointer, value),
-            Some(Property::Type) => Ok(MaybeUnpatched::Unpatched {
-                property: Property::Type,
-                value,
-            }),
-            _ => Err(PatchError::new(pointer, "Invalid property")),
-        }
-    }
-}
-
-impl ZenohCoordinator {
-    fn validate(&self, errors: &mut Vec<ValidationError>) -> bool {
-        let neb = errors.len();
-        let value = &self.config;
-        if value.is_empty() {
-            errors.push(ValidationError::required(Property::Config));
-        }
-        errors.len() == neb
-    }
-}
-
-impl Pickle for ZenohCoordinator {
-    fn pickle(&self, out: &mut Vec<u8>) {
-        self.config.pickle(out);
-    }
-
-    fn unpickle(stream: &mut crate::pickle::PickledStream<'_>) -> Option<Self> {
-        let mut this = Self::default();
-        this.config = Pickle::unpickle(stream)?;
-        Some(this)
-    }
-}
-
-impl Default for ZenohCoordinator {
-    fn default() -> Self {
-        Self {
-            config: Default::default(),
-        }
-    }
-}
-
-impl IntoValue for ZenohCoordinator {
-    fn into_value(self) -> JmapValue<'static> {
-        let mut map = jmap_tools::Map::with_capacity(3);
-        map.insert_unchecked(Property::Config, self.config.into_value());
-        JmapValue::Object(map)
-    }
-}
-
-impl RegistryJsonPropertyPatch for ZenohCoordinator {
-    fn patch_property<'x>(
-        &mut self,
-        mut pointer: JsonPointerPatch<'_>,
-        value: JmapValue<'x>,
-    ) -> PatchResult<'x> {
-        match pointer.next_property() {
-            Some(Property::Config) => self.config.patch(pointer, value),
             Some(Property::Type) => Ok(MaybeUnpatched::Unpatched {
                 property: Property::Type,
                 value,
