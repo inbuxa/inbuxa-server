@@ -425,14 +425,6 @@ impl Account {
     }
 }
 
-impl JmapResponse {
-    pub fn objects<T: ObjectImpl>(&self) -> impl Iterator<Item = T> {
-        self.list()
-            .iter()
-            .map(|item| serde_json::from_value(item.clone()).expect("Failed to deserialize item"))
-    }
-}
-
 pub trait UnwrapRegistryId {
     fn unwrap_id(self, location: &str) -> Id;
 }

@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use super::{ARCHIVE_ALIGNMENT, AlignedBytes, Archive, ArchiveVersion, Archiver};
@@ -434,22 +436,6 @@ where
         + Sync
         + Send,
 {
-    pub fn to_deserialized<V>(&self) -> trc::Result<Archive<V>>
-    where
-        T: rkyv::Deserialize<V, rkyv::api::high::HighDeserializer<rkyv::rancor::Error>>,
-    {
-        rkyv::deserialize::<V, rkyv::rancor::Error>(self.inner)
-            .map_err(|err| {
-                trc::StoreEvent::DeserializeError
-                    .caused_by(trc::location!())
-                    .reason(err)
-            })
-            .map(|inner| Archive {
-                version: self.version,
-                inner,
-            })
-    }
-
     pub fn deserialize<V>(&self) -> trc::Result<V>
     where
         T: rkyv::Deserialize<V, rkyv::api::high::HighDeserializer<rkyv::rancor::Error>>,

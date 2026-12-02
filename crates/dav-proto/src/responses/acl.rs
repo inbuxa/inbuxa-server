@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{
@@ -373,16 +375,6 @@ impl Ace {
         }
     }
 
-    pub fn with_invert(mut self) -> Self {
-        self.invert = true;
-        self
-    }
-
-    pub fn with_protected(mut self) -> Self {
-        self.protected = true;
-        self
-    }
-
     pub fn with_inherited(mut self, inherited: impl Into<String>) -> Self {
         self.inherited = Some(Href(inherited.into()));
         self
@@ -411,11 +403,6 @@ impl AclRestrictions {
 
     pub fn with_no_invert(mut self) -> Self {
         self.no_invert = true;
-        self
-    }
-
-    pub fn with_deny_before_grant(mut self) -> Self {
-        self.deny_before_grant = true;
         self
     }
 

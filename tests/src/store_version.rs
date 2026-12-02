@@ -142,7 +142,7 @@ async fn counter_markers(store: &Store) -> usize {
 
 // SL-11, SL-22: a version 1 store's counters on SQL get their expiry in
 // their own row and lose their markers; other keys stay; a second run
-// changes nothing. On RocksDB and FoundationDB only the mark moves.
+// changes nothing. On RocksDB only the mark moves.
 async fn layout_step_1_2(server: &Server) {
     let InMemoryStore::Store(memory) = server.in_memory_store().clone() else {
         return;

@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use types::ChangeId;
@@ -85,14 +87,6 @@ impl State {
             to_id,
             items_sent,
         })
-    }
-
-    pub fn get_change_id(&self) -> ChangeId {
-        match self {
-            State::Exact(id) => *id,
-            State::Intermediate(intermediate) => intermediate.to_id,
-            State::Initial => ChangeId::MAX,
-        }
     }
 }
 

@@ -47,37 +47,6 @@ services:
     command: --default-authentication-plugin=mysql_native_password
 
   # ---------------------------------------------------------------------------
-  # FoundationDB
-  # ---------------------------------------------------------------------------
-  foundationdb:
-    image: foundationdb/foundationdb:7.4.6
-    ports:
-      - "127.0.0.1:4500:4500"
-    environment:
-      FDB_NETWORKING_MODE: container
-    volumes:
-      - fdb-config:/var/fdb
-    tmpfs:
-      - /var/fdb/data
-      - /var/fdb/logs
-    healthcheck:
-      test: [ "CMD-SHELL", "fdbcli --exec 'status' --timeout 3 >/dev/null 2>&1" ]
-      interval: 2s
-      timeout: 5s
-      retries: 30
-      start_period: 5s
-
-  fdb-init:
-    image: foundationdb/foundationdb:7.4.6
-    depends_on:
-      foundationdb:
-        condition: service_healthy
-    volumes:
-      - fdb-config:/var/fdb
-      - ./scripts/init-fdb.sh:/init-fdb.sh:ro
-    entrypoint: [ "bash", "/init-fdb.sh" ]
-
-  # ---------------------------------------------------------------------------
   # Redis
   # ---------------------------------------------------------------------------
   redis:
@@ -269,8 +238,6 @@ services:
 # =============================================================================
 volumes:
   certs:
-    driver: local
-  fdb-config:
     driver: local
   pdns-data:
     driver: local

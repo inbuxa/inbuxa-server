@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use rkyv::Archive;
@@ -119,11 +121,6 @@ impl<K: Eq + PartialEq, V> VecMap<K, V> {
     }
 
     #[inline(always)]
-    pub fn remove_all(&mut self, key: &K) {
-        self.inner.retain(|kv| kv.key != *key);
-    }
-
-    #[inline(always)]
     pub fn remove_entry(&mut self, key: &K) -> Option<(K, V)> {
         self.inner.iter().position(|k| &k.key == key).map(|pos| {
             let kv = self.inner.remove(pos);
@@ -157,33 +154,8 @@ impl<K: Eq + PartialEq, V> VecMap<K, V> {
     }
 
     #[inline(always)]
-    pub fn iter_by_key<'x, 'y: 'x>(&'x self, key: &'y K) -> impl Iterator<Item = &'x V> + 'x {
-        self.inner.iter().filter_map(move |kv| {
-            if &kv.key == key {
-                Some(&kv.value)
-            } else {
-                None
-            }
-        })
-    }
-
-    #[inline(always)]
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&mut K, &mut V)> {
         self.inner.iter_mut().map(|kv| (&mut kv.key, &mut kv.value))
-    }
-
-    #[inline(always)]
-    pub fn iter_mut_by_key<'x, 'y: 'x>(
-        &'x mut self,
-        key: &'y K,
-    ) -> impl Iterator<Item = &'x mut V> + 'x {
-        self.inner.iter_mut().filter_map(move |kv| {
-            if &kv.key == key {
-                Some(&mut kv.value)
-            } else {
-                None
-            }
-        })
     }
 
     #[inline(always)]

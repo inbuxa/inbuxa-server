@@ -3682,7 +3682,6 @@ impl ObjectImpl for BlobStore {
             BlobStore::S3(inner) => inner.validate(errors),
             BlobStore::Azure(inner) => inner.validate(errors),
             BlobStore::FileSystem(inner) => inner.validate(errors),
-            BlobStore::FoundationDb(inner) => inner.validate(errors),
             BlobStore::PostgreSql(inner) => inner.validate(errors),
             BlobStore::MySql(inner) => inner.validate(errors),
         }
@@ -3719,10 +3718,6 @@ impl Pickle for BlobStore {
                 4u16.pickle(out);
                 inner.pickle(out);
             }
-            BlobStore::FoundationDb(inner) => {
-                5u16.pickle(out);
-                inner.pickle(out);
-            }
             BlobStore::PostgreSql(inner) => {
                 6u16.pickle(out);
                 inner.pickle(out);
@@ -3741,7 +3736,6 @@ impl Pickle for BlobStore {
             2 => Pickle::unpickle(stream).map(BlobStore::S3),
             3 => Pickle::unpickle(stream).map(BlobStore::Azure),
             4 => Pickle::unpickle(stream).map(BlobStore::FileSystem),
-            5 => Pickle::unpickle(stream).map(BlobStore::FoundationDb),
             6 => Pickle::unpickle(stream).map(BlobStore::PostgreSql),
             7 => Pickle::unpickle(stream).map(BlobStore::MySql),
             _ => None,
@@ -3785,13 +3779,6 @@ impl IntoValue for BlobStore {
                     .insert_unchecked(Property::Type, JmapValue::Str("FileSystem".into()));
                 obj
             }
-            BlobStore::FoundationDb(obj) => {
-                let mut obj = obj.into_value();
-                obj.as_object_mut()
-                    .unwrap()
-                    .insert_unchecked(Property::Type, JmapValue::Str("FoundationDb".into()));
-                obj
-            }
             BlobStore::PostgreSql(obj) => {
                 let mut obj = obj.into_value();
                 obj.as_object_mut()
@@ -3823,7 +3810,6 @@ impl RegistryJsonPatch for BlobStore {
                 BlobStoreType::S3 => *self = BlobStore::S3(Default::default()),
                 BlobStoreType::Azure => *self = BlobStore::Azure(Default::default()),
                 BlobStoreType::FileSystem => *self = BlobStore::FileSystem(Default::default()),
-                BlobStoreType::FoundationDb => *self = BlobStore::FoundationDb(Default::default()),
                 BlobStoreType::PostgreSql => *self = BlobStore::PostgreSql(Default::default()),
                 BlobStoreType::MySql => *self = BlobStore::MySql(Default::default()),
             }
@@ -3834,7 +3820,6 @@ impl RegistryJsonPatch for BlobStore {
             BlobStore::S3(inner) => inner.patch(pointer, value),
             BlobStore::Azure(inner) => inner.patch(pointer, value),
             BlobStore::FileSystem(inner) => inner.patch(pointer, value),
-            BlobStore::FoundationDb(inner) => inner.patch(pointer, value),
             BlobStore::PostgreSql(inner) => inner.patch(pointer, value),
             BlobStore::MySql(inner) => inner.patch(pointer, value),
         }
@@ -3849,7 +3834,6 @@ impl BlobStore {
             BlobStore::S3(_) => BlobStoreType::S3,
             BlobStore::Azure(_) => BlobStoreType::Azure,
             BlobStore::FileSystem(_) => BlobStoreType::FileSystem,
-            BlobStore::FoundationDb(_) => BlobStoreType::FoundationDb,
             BlobStore::PostgreSql(_) => BlobStoreType::PostgreSql,
             BlobStore::MySql(_) => BlobStoreType::MySql,
         }
@@ -3862,7 +3846,6 @@ impl BlobStoreBase {
             BlobStoreBase::S3(inner) => inner.validate(errors),
             BlobStoreBase::Azure(inner) => inner.validate(errors),
             BlobStoreBase::FileSystem(inner) => inner.validate(errors),
-            BlobStoreBase::FoundationDb(inner) => inner.validate(errors),
             BlobStoreBase::PostgreSql(inner) => inner.validate(errors),
             BlobStoreBase::MySql(inner) => inner.validate(errors),
         }
@@ -3890,10 +3873,6 @@ impl Pickle for BlobStoreBase {
                 2u16.pickle(out);
                 inner.pickle(out);
             }
-            BlobStoreBase::FoundationDb(inner) => {
-                3u16.pickle(out);
-                inner.pickle(out);
-            }
             BlobStoreBase::PostgreSql(inner) => {
                 4u16.pickle(out);
                 inner.pickle(out);
@@ -3910,7 +3889,6 @@ impl Pickle for BlobStoreBase {
             0 => Pickle::unpickle(stream).map(BlobStoreBase::S3),
             1 => Pickle::unpickle(stream).map(BlobStoreBase::Azure),
             2 => Pickle::unpickle(stream).map(BlobStoreBase::FileSystem),
-            3 => Pickle::unpickle(stream).map(BlobStoreBase::FoundationDb),
             4 => Pickle::unpickle(stream).map(BlobStoreBase::PostgreSql),
             5 => Pickle::unpickle(stream).map(BlobStoreBase::MySql),
             _ => None,
@@ -3940,13 +3918,6 @@ impl IntoValue for BlobStoreBase {
                 obj.as_object_mut()
                     .unwrap()
                     .insert_unchecked(Property::Type, JmapValue::Str("FileSystem".into()));
-                obj
-            }
-            BlobStoreBase::FoundationDb(obj) => {
-                let mut obj = obj.into_value();
-                obj.as_object_mut()
-                    .unwrap()
-                    .insert_unchecked(Property::Type, JmapValue::Str("FoundationDb".into()));
                 obj
             }
             BlobStoreBase::PostgreSql(obj) => {
@@ -3980,9 +3951,6 @@ impl RegistryJsonPatch for BlobStoreBase {
                 BlobStoreBaseType::FileSystem => {
                     *self = BlobStoreBase::FileSystem(Default::default())
                 }
-                BlobStoreBaseType::FoundationDb => {
-                    *self = BlobStoreBase::FoundationDb(Default::default())
-                }
                 BlobStoreBaseType::PostgreSql => {
                     *self = BlobStoreBase::PostgreSql(Default::default())
                 }
@@ -3993,7 +3961,6 @@ impl RegistryJsonPatch for BlobStoreBase {
             BlobStoreBase::S3(inner) => inner.patch(pointer, value),
             BlobStoreBase::Azure(inner) => inner.patch(pointer, value),
             BlobStoreBase::FileSystem(inner) => inner.patch(pointer, value),
-            BlobStoreBase::FoundationDb(inner) => inner.patch(pointer, value),
             BlobStoreBase::PostgreSql(inner) => inner.patch(pointer, value),
             BlobStoreBase::MySql(inner) => inner.patch(pointer, value),
         }
@@ -4006,7 +3973,6 @@ impl BlobStoreBase {
             BlobStoreBase::S3(_) => BlobStoreBaseType::S3,
             BlobStoreBase::Azure(_) => BlobStoreBaseType::Azure,
             BlobStoreBase::FileSystem(_) => BlobStoreBaseType::FileSystem,
-            BlobStoreBase::FoundationDb(_) => BlobStoreBaseType::FoundationDb,
             BlobStoreBase::PostgreSql(_) => BlobStoreBaseType::PostgreSql,
             BlobStoreBase::MySql(_) => BlobStoreBaseType::MySql,
         }
@@ -5785,9 +5751,7 @@ impl ObjectImpl for Coordinator {
         match self {
             Coordinator::Disabled => true,
             Coordinator::Default => true,
-            Coordinator::Kafka(inner) => inner.validate(errors),
             Coordinator::Nats(inner) => inner.validate(errors),
-            Coordinator::Zenoh(inner) => inner.validate(errors),
             Coordinator::Redis(inner) => inner.validate(errors),
             Coordinator::RedisCluster(inner) => inner.validate(errors),
             Coordinator::RedisSentinel(inner) => inner.validate(errors),
@@ -5812,16 +5776,8 @@ impl Pickle for Coordinator {
             Coordinator::Default => {
                 1u16.pickle(out);
             }
-            Coordinator::Kafka(inner) => {
-                2u16.pickle(out);
-                inner.pickle(out);
-            }
             Coordinator::Nats(inner) => {
                 3u16.pickle(out);
-                inner.pickle(out);
-            }
-            Coordinator::Zenoh(inner) => {
-                4u16.pickle(out);
                 inner.pickle(out);
             }
             Coordinator::Redis(inner) => {
@@ -5843,9 +5799,7 @@ impl Pickle for Coordinator {
         match u16::unpickle(stream)? {
             0 => Some(Coordinator::Disabled),
             1 => Some(Coordinator::Default),
-            2 => Pickle::unpickle(stream).map(Coordinator::Kafka),
             3 => Pickle::unpickle(stream).map(Coordinator::Nats),
-            4 => Pickle::unpickle(stream).map(Coordinator::Zenoh),
             5 => Pickle::unpickle(stream).map(Coordinator::Redis),
             6 => Pickle::unpickle(stream).map(Coordinator::RedisCluster),
             7 => Pickle::unpickle(stream).map(Coordinator::RedisSentinel),
@@ -5867,25 +5821,11 @@ impl IntoValue for Coordinator {
                 obj.insert_unchecked(Property::Type, JmapValue::Str("Default".into()));
                 JmapValue::Object(obj)
             }
-            Coordinator::Kafka(obj) => {
-                let mut obj = obj.into_value();
-                obj.as_object_mut()
-                    .unwrap()
-                    .insert_unchecked(Property::Type, JmapValue::Str("Kafka".into()));
-                obj
-            }
             Coordinator::Nats(obj) => {
                 let mut obj = obj.into_value();
                 obj.as_object_mut()
                     .unwrap()
                     .insert_unchecked(Property::Type, JmapValue::Str("Nats".into()));
-                obj
-            }
-            Coordinator::Zenoh(obj) => {
-                let mut obj = obj.into_value();
-                obj.as_object_mut()
-                    .unwrap()
-                    .insert_unchecked(Property::Type, JmapValue::Str("Zenoh".into()));
                 obj
             }
             Coordinator::Redis(obj) => {
@@ -5923,9 +5863,7 @@ impl RegistryJsonPatch for Coordinator {
             match object_type(&pointer, &value)? {
                 CoordinatorType::Disabled => *self = Coordinator::Disabled,
                 CoordinatorType::Default => *self = Coordinator::Default,
-                CoordinatorType::Kafka => *self = Coordinator::Kafka(Default::default()),
                 CoordinatorType::Nats => *self = Coordinator::Nats(Default::default()),
-                CoordinatorType::Zenoh => *self = Coordinator::Zenoh(Default::default()),
                 CoordinatorType::Redis => *self = Coordinator::Redis(Default::default()),
                 CoordinatorType::RedisCluster => {
                     *self = Coordinator::RedisCluster(Default::default())
@@ -5938,9 +5876,7 @@ impl RegistryJsonPatch for Coordinator {
         match self {
             Coordinator::Disabled => pointer.assert_eof(),
             Coordinator::Default => pointer.assert_eof(),
-            Coordinator::Kafka(inner) => inner.patch(pointer, value),
             Coordinator::Nats(inner) => inner.patch(pointer, value),
-            Coordinator::Zenoh(inner) => inner.patch(pointer, value),
             Coordinator::Redis(inner) => inner.patch(pointer, value),
             Coordinator::RedisCluster(inner) => inner.patch(pointer, value),
             Coordinator::RedisSentinel(inner) => inner.patch(pointer, value),
@@ -5953,9 +5889,7 @@ impl Coordinator {
         match self {
             Coordinator::Disabled => CoordinatorType::Disabled,
             Coordinator::Default => CoordinatorType::Default,
-            Coordinator::Kafka(_) => CoordinatorType::Kafka,
             Coordinator::Nats(_) => CoordinatorType::Nats,
-            Coordinator::Zenoh(_) => CoordinatorType::Zenoh,
             Coordinator::Redis(_) => CoordinatorType::Redis,
             Coordinator::RedisCluster(_) => CoordinatorType::RedisCluster,
             Coordinator::RedisSentinel(_) => CoordinatorType::RedisSentinel,
@@ -6778,7 +6712,6 @@ impl ObjectImpl for DataStore {
         match self {
             DataStore::RocksDb(inner) => inner.validate(errors),
             DataStore::Sqlite(inner) => inner.validate(errors),
-            DataStore::FoundationDb(inner) => inner.validate(errors),
             DataStore::PostgreSql(inner) => inner.validate(errors),
             DataStore::MySql(inner) => inner.validate(errors),
         }
@@ -6804,10 +6737,6 @@ impl Pickle for DataStore {
                 1u16.pickle(out);
                 inner.pickle(out);
             }
-            DataStore::FoundationDb(inner) => {
-                2u16.pickle(out);
-                inner.pickle(out);
-            }
             DataStore::PostgreSql(inner) => {
                 3u16.pickle(out);
                 inner.pickle(out);
@@ -6823,7 +6752,6 @@ impl Pickle for DataStore {
         match u16::unpickle(stream)? {
             0 => Pickle::unpickle(stream).map(DataStore::RocksDb),
             1 => Pickle::unpickle(stream).map(DataStore::Sqlite),
-            2 => Pickle::unpickle(stream).map(DataStore::FoundationDb),
             3 => Pickle::unpickle(stream).map(DataStore::PostgreSql),
             4 => Pickle::unpickle(stream).map(DataStore::MySql),
             _ => None,
@@ -6846,13 +6774,6 @@ impl IntoValue for DataStore {
                 obj.as_object_mut()
                     .unwrap()
                     .insert_unchecked(Property::Type, JmapValue::Str("Sqlite".into()));
-                obj
-            }
-            DataStore::FoundationDb(obj) => {
-                let mut obj = obj.into_value();
-                obj.as_object_mut()
-                    .unwrap()
-                    .insert_unchecked(Property::Type, JmapValue::Str("FoundationDb".into()));
                 obj
             }
             DataStore::PostgreSql(obj) => {
@@ -6883,7 +6804,6 @@ impl RegistryJsonPatch for DataStore {
             match object_type(&pointer, &value)? {
                 DataStoreType::RocksDb => *self = DataStore::RocksDb(Default::default()),
                 DataStoreType::Sqlite => *self = DataStore::Sqlite(Default::default()),
-                DataStoreType::FoundationDb => *self = DataStore::FoundationDb(Default::default()),
                 DataStoreType::PostgreSql => *self = DataStore::PostgreSql(Default::default()),
                 DataStoreType::MySql => *self = DataStore::MySql(Default::default()),
             }
@@ -6891,7 +6811,6 @@ impl RegistryJsonPatch for DataStore {
         match self {
             DataStore::RocksDb(inner) => inner.patch(pointer, value),
             DataStore::Sqlite(inner) => inner.patch(pointer, value),
-            DataStore::FoundationDb(inner) => inner.patch(pointer, value),
             DataStore::PostgreSql(inner) => inner.patch(pointer, value),
             DataStore::MySql(inner) => inner.patch(pointer, value),
         }
@@ -6903,7 +6822,6 @@ impl DataStore {
         match self {
             DataStore::RocksDb(_) => DataStoreType::RocksDb,
             DataStore::Sqlite(_) => DataStoreType::Sqlite,
-            DataStore::FoundationDb(_) => DataStoreType::FoundationDb,
             DataStore::PostgreSql(_) => DataStoreType::PostgreSql,
             DataStore::MySql(_) => DataStoreType::MySql,
         }
@@ -21452,131 +21370,6 @@ impl RegistryJsonPropertyPatch for FileSystemStore {
     }
 }
 
-impl FoundationDbStore {
-    fn validate(&self, errors: &mut Vec<ValidationError>) -> bool {
-        let neb = errors.len();
-        if let Some(value) = &self.cluster_file {
-            if value.is_empty() {
-                errors.push(ValidationError::required(Property::ClusterFile));
-            }
-        }
-        if let Some(value) = &self.datacenter_id {
-            if value.is_empty() {
-                errors.push(ValidationError::required(Property::DatacenterId));
-            }
-        }
-        if let Some(value) = &self.machine_id {
-            if value.is_empty() {
-                errors.push(ValidationError::required(Property::MachineId));
-            }
-        }
-        if let Some(value) = &self.transaction_retry_limit {
-            if *value > 1000 {
-                errors.push(ValidationError::max_value(
-                    Property::TransactionRetryLimit,
-                    1000,
-                ));
-            }
-            if *value < 1 {
-                errors.push(ValidationError::min_value(
-                    Property::TransactionRetryLimit,
-                    1,
-                ));
-            }
-        }
-        errors.len() == neb
-    }
-}
-
-impl Pickle for FoundationDbStore {
-    fn pickle(&self, out: &mut Vec<u8>) {
-        self.cluster_file.pickle(out);
-        self.datacenter_id.pickle(out);
-        self.machine_id.pickle(out);
-        self.transaction_retry_delay.pickle(out);
-        self.transaction_retry_limit.pickle(out);
-        self.transaction_timeout.pickle(out);
-    }
-
-    fn unpickle(stream: &mut crate::pickle::PickledStream<'_>) -> Option<Self> {
-        let mut this = Self::default();
-        this.cluster_file = Pickle::unpickle(stream)?;
-        this.datacenter_id = Pickle::unpickle(stream)?;
-        this.machine_id = Pickle::unpickle(stream)?;
-        this.transaction_retry_delay = Pickle::unpickle(stream)?;
-        this.transaction_retry_limit = Pickle::unpickle(stream)?;
-        this.transaction_timeout = Pickle::unpickle(stream)?;
-        Some(this)
-    }
-}
-
-impl Default for FoundationDbStore {
-    fn default() -> Self {
-        Self {
-            cluster_file: Default::default(),
-            datacenter_id: Default::default(),
-            machine_id: Default::default(),
-            transaction_retry_delay: Default::default(),
-            transaction_retry_limit: Default::default(),
-            transaction_timeout: Default::default(),
-        }
-    }
-}
-
-impl IntoValue for FoundationDbStore {
-    fn into_value(self) -> JmapValue<'static> {
-        let mut map = jmap_tools::Map::with_capacity(8);
-        map.insert_unchecked(Property::ClusterFile, self.cluster_file.into_value());
-        map.insert_unchecked(Property::DatacenterId, self.datacenter_id.into_value());
-        map.insert_unchecked(Property::MachineId, self.machine_id.into_value());
-        map.insert_unchecked(
-            Property::TransactionRetryDelay,
-            self.transaction_retry_delay.into_value(),
-        );
-        map.insert_unchecked(
-            Property::TransactionRetryLimit,
-            self.transaction_retry_limit.into_value(),
-        );
-        map.insert_unchecked(
-            Property::TransactionTimeout,
-            self.transaction_timeout.into_value(),
-        );
-        JmapValue::Object(map)
-    }
-}
-
-impl RegistryJsonPropertyPatch for FoundationDbStore {
-    fn patch_property<'x>(
-        &mut self,
-        mut pointer: JsonPointerPatch<'_>,
-        value: JmapValue<'x>,
-    ) -> PatchResult<'x> {
-        match pointer.next_property() {
-            Some(Property::ClusterFile) => self
-                .cluster_file
-                .patch(pointer.with_validators(&[StringValidator::Trim]), value),
-            Some(Property::DatacenterId) => self
-                .datacenter_id
-                .patch(pointer.with_validators(&[StringValidator::Trim]), value),
-            Some(Property::MachineId) => self
-                .machine_id
-                .patch(pointer.with_validators(&[StringValidator::Trim]), value),
-            Some(Property::TransactionRetryDelay) => {
-                self.transaction_retry_delay.patch(pointer, value)
-            }
-            Some(Property::TransactionRetryLimit) => {
-                self.transaction_retry_limit.patch(pointer, value)
-            }
-            Some(Property::TransactionTimeout) => self.transaction_timeout.patch(pointer, value),
-            Some(Property::Type) => Ok(MaybeUnpatched::Unpatched {
-                property: Property::Type,
-                value,
-            }),
-            _ => Err(PatchError::new(pointer, "Invalid property")),
-        }
-    }
-}
-
 impl FtrlParameters {
     fn validate(&self, errors: &mut Vec<ValidationError>) -> bool {
         let neb = errors.len();
@@ -23785,88 +23578,6 @@ impl RegistryJsonPropertyPatch for JokerAuthUsernamePassword {
     }
 }
 
-impl KafkaCoordinator {
-    fn validate(&self, errors: &mut Vec<ValidationError>) -> bool {
-        let neb = errors.len();
-        let value = &self.brokers;
-        for value in value.iter() {
-            if value.is_empty() {
-                errors.push(ValidationError::required(Property::Brokers));
-            }
-        }
-        if value.len() < 1 {
-            errors.push(ValidationError::min_items(Property::Brokers, 1));
-        }
-        let value = &self.group_id;
-        if value.is_empty() {
-            errors.push(ValidationError::required(Property::GroupId));
-        }
-        errors.len() == neb
-    }
-}
-
-impl Pickle for KafkaCoordinator {
-    fn pickle(&self, out: &mut Vec<u8>) {
-        self.brokers.pickle(out);
-        self.group_id.pickle(out);
-        self.timeout_message.pickle(out);
-        self.timeout_session.pickle(out);
-    }
-
-    fn unpickle(stream: &mut crate::pickle::PickledStream<'_>) -> Option<Self> {
-        let mut this = Self::default();
-        this.brokers = Pickle::unpickle(stream)?;
-        this.group_id = Pickle::unpickle(stream)?;
-        this.timeout_message = Pickle::unpickle(stream)?;
-        this.timeout_session = Pickle::unpickle(stream)?;
-        Some(this)
-    }
-}
-
-impl Default for KafkaCoordinator {
-    fn default() -> Self {
-        Self {
-            brokers: Default::default(),
-            group_id: Default::default(),
-            timeout_message: Duration::from_millis(5000),
-            timeout_session: Duration::from_millis(5000),
-        }
-    }
-}
-
-impl IntoValue for KafkaCoordinator {
-    fn into_value(self) -> JmapValue<'static> {
-        let mut map = jmap_tools::Map::with_capacity(6);
-        map.insert_unchecked(Property::Brokers, self.brokers.into_value());
-        map.insert_unchecked(Property::GroupId, self.group_id.into_value());
-        map.insert_unchecked(Property::TimeoutMessage, self.timeout_message.into_value());
-        map.insert_unchecked(Property::TimeoutSession, self.timeout_session.into_value());
-        JmapValue::Object(map)
-    }
-}
-
-impl RegistryJsonPropertyPatch for KafkaCoordinator {
-    fn patch_property<'x>(
-        &mut self,
-        mut pointer: JsonPointerPatch<'_>,
-        value: JmapValue<'x>,
-    ) -> PatchResult<'x> {
-        match pointer.next_property() {
-            Some(Property::Brokers) => self.brokers.patch(pointer, value),
-            Some(Property::GroupId) => self
-                .group_id
-                .patch(pointer.with_validators(&[StringValidator::Trim]), value),
-            Some(Property::TimeoutMessage) => self.timeout_message.patch(pointer, value),
-            Some(Property::TimeoutSession) => self.timeout_session.patch(pointer, value),
-            Some(Property::Type) => Ok(MaybeUnpatched::Unpatched {
-                property: Property::Type,
-                value,
-            }),
-            _ => Err(PatchError::new(pointer, "Invalid property")),
-        }
-    }
-}
-
 impl LdapDirectory {
     fn validate(&self, errors: &mut Vec<ValidationError>) -> bool {
         let neb = errors.len();
@@ -25810,7 +25521,6 @@ impl ObjectImpl for MetricsStore {
         match self {
             MetricsStore::Disabled => true,
             MetricsStore::Default => true,
-            MetricsStore::FoundationDb(inner) => inner.validate(errors),
             MetricsStore::PostgreSql(inner) => inner.validate(errors),
             MetricsStore::MySql(inner) => inner.validate(errors),
         }
@@ -25834,10 +25544,6 @@ impl Pickle for MetricsStore {
             MetricsStore::Default => {
                 1u16.pickle(out);
             }
-            MetricsStore::FoundationDb(inner) => {
-                2u16.pickle(out);
-                inner.pickle(out);
-            }
             MetricsStore::PostgreSql(inner) => {
                 3u16.pickle(out);
                 inner.pickle(out);
@@ -25853,7 +25559,6 @@ impl Pickle for MetricsStore {
         match u16::unpickle(stream)? {
             0 => Some(MetricsStore::Disabled),
             1 => Some(MetricsStore::Default),
-            2 => Pickle::unpickle(stream).map(MetricsStore::FoundationDb),
             3 => Pickle::unpickle(stream).map(MetricsStore::PostgreSql),
             4 => Pickle::unpickle(stream).map(MetricsStore::MySql),
             _ => None,
@@ -25873,13 +25578,6 @@ impl IntoValue for MetricsStore {
                 let mut obj = jmap_tools::Map::new();
                 obj.insert_unchecked(Property::Type, JmapValue::Str("Default".into()));
                 JmapValue::Object(obj)
-            }
-            MetricsStore::FoundationDb(obj) => {
-                let mut obj = obj.into_value();
-                obj.as_object_mut()
-                    .unwrap()
-                    .insert_unchecked(Property::Type, JmapValue::Str("FoundationDb".into()));
-                obj
             }
             MetricsStore::PostgreSql(obj) => {
                 let mut obj = obj.into_value();
@@ -25909,9 +25607,6 @@ impl RegistryJsonPatch for MetricsStore {
             match object_type(&pointer, &value)? {
                 MetricsStoreType::Disabled => *self = MetricsStore::Disabled,
                 MetricsStoreType::Default => *self = MetricsStore::Default,
-                MetricsStoreType::FoundationDb => {
-                    *self = MetricsStore::FoundationDb(Default::default())
-                }
                 MetricsStoreType::PostgreSql => {
                     *self = MetricsStore::PostgreSql(Default::default())
                 }
@@ -25921,7 +25616,6 @@ impl RegistryJsonPatch for MetricsStore {
         match self {
             MetricsStore::Disabled => pointer.assert_eof(),
             MetricsStore::Default => pointer.assert_eof(),
-            MetricsStore::FoundationDb(inner) => inner.patch(pointer, value),
             MetricsStore::PostgreSql(inner) => inner.patch(pointer, value),
             MetricsStore::MySql(inner) => inner.patch(pointer, value),
         }
@@ -25933,7 +25627,6 @@ impl MetricsStore {
         match self {
             MetricsStore::Disabled => MetricsStoreType::Disabled,
             MetricsStore::Default => MetricsStoreType::Default,
-            MetricsStore::FoundationDb(_) => MetricsStoreType::FoundationDb,
             MetricsStore::PostgreSql(_) => MetricsStoreType::PostgreSql,
             MetricsStore::MySql(_) => MetricsStoreType::MySql,
         }
@@ -34855,7 +34548,6 @@ impl ObjectImpl for SearchStore {
             SearchStore::Default => true,
             SearchStore::ElasticSearch(inner) => inner.validate(errors),
             SearchStore::Meilisearch(inner) => inner.validate(errors),
-            SearchStore::FoundationDb(inner) => inner.validate(errors),
             SearchStore::PostgreSql(inner) => inner.validate(errors),
             SearchStore::MySql(inner) => inner.validate(errors),
         }
@@ -34884,10 +34576,6 @@ impl Pickle for SearchStore {
                 2u16.pickle(out);
                 inner.pickle(out);
             }
-            SearchStore::FoundationDb(inner) => {
-                3u16.pickle(out);
-                inner.pickle(out);
-            }
             SearchStore::PostgreSql(inner) => {
                 4u16.pickle(out);
                 inner.pickle(out);
@@ -34904,7 +34592,6 @@ impl Pickle for SearchStore {
             0 => Some(SearchStore::Default),
             1 => Pickle::unpickle(stream).map(SearchStore::ElasticSearch),
             2 => Pickle::unpickle(stream).map(SearchStore::Meilisearch),
-            3 => Pickle::unpickle(stream).map(SearchStore::FoundationDb),
             4 => Pickle::unpickle(stream).map(SearchStore::PostgreSql),
             5 => Pickle::unpickle(stream).map(SearchStore::MySql),
             _ => None,
@@ -34932,13 +34619,6 @@ impl IntoValue for SearchStore {
                 obj.as_object_mut()
                     .unwrap()
                     .insert_unchecked(Property::Type, JmapValue::Str("Meilisearch".into()));
-                obj
-            }
-            SearchStore::FoundationDb(obj) => {
-                let mut obj = obj.into_value();
-                obj.as_object_mut()
-                    .unwrap()
-                    .insert_unchecked(Property::Type, JmapValue::Str("FoundationDb".into()));
                 obj
             }
             SearchStore::PostgreSql(obj) => {
@@ -34974,9 +34654,6 @@ impl RegistryJsonPatch for SearchStore {
                 SearchStoreType::Meilisearch => {
                     *self = SearchStore::Meilisearch(Default::default())
                 }
-                SearchStoreType::FoundationDb => {
-                    *self = SearchStore::FoundationDb(Default::default())
-                }
                 SearchStoreType::PostgreSql => *self = SearchStore::PostgreSql(Default::default()),
                 SearchStoreType::MySql => *self = SearchStore::MySql(Default::default()),
             }
@@ -34985,7 +34662,6 @@ impl RegistryJsonPatch for SearchStore {
             SearchStore::Default => pointer.assert_eof(),
             SearchStore::ElasticSearch(inner) => inner.patch(pointer, value),
             SearchStore::Meilisearch(inner) => inner.patch(pointer, value),
-            SearchStore::FoundationDb(inner) => inner.patch(pointer, value),
             SearchStore::PostgreSql(inner) => inner.patch(pointer, value),
             SearchStore::MySql(inner) => inner.patch(pointer, value),
         }
@@ -34998,7 +34674,6 @@ impl SearchStore {
             SearchStore::Default => SearchStoreType::Default,
             SearchStore::ElasticSearch(_) => SearchStoreType::ElasticSearch,
             SearchStore::Meilisearch(_) => SearchStoreType::Meilisearch,
-            SearchStore::FoundationDb(_) => SearchStoreType::FoundationDb,
             SearchStore::PostgreSql(_) => SearchStoreType::PostgreSql,
             SearchStore::MySql(_) => SearchStoreType::MySql,
         }
@@ -47214,7 +46889,6 @@ impl ObjectImpl for TracingStore {
         match self {
             TracingStore::Disabled => true,
             TracingStore::Default => true,
-            TracingStore::FoundationDb(inner) => inner.validate(errors),
             TracingStore::PostgreSql(inner) => inner.validate(errors),
             TracingStore::MySql(inner) => inner.validate(errors),
         }
@@ -47238,10 +46912,6 @@ impl Pickle for TracingStore {
             TracingStore::Default => {
                 1u16.pickle(out);
             }
-            TracingStore::FoundationDb(inner) => {
-                2u16.pickle(out);
-                inner.pickle(out);
-            }
             TracingStore::PostgreSql(inner) => {
                 3u16.pickle(out);
                 inner.pickle(out);
@@ -47257,7 +46927,6 @@ impl Pickle for TracingStore {
         match u16::unpickle(stream)? {
             0 => Some(TracingStore::Disabled),
             1 => Some(TracingStore::Default),
-            2 => Pickle::unpickle(stream).map(TracingStore::FoundationDb),
             3 => Pickle::unpickle(stream).map(TracingStore::PostgreSql),
             4 => Pickle::unpickle(stream).map(TracingStore::MySql),
             _ => None,
@@ -47277,13 +46946,6 @@ impl IntoValue for TracingStore {
                 let mut obj = jmap_tools::Map::new();
                 obj.insert_unchecked(Property::Type, JmapValue::Str("Default".into()));
                 JmapValue::Object(obj)
-            }
-            TracingStore::FoundationDb(obj) => {
-                let mut obj = obj.into_value();
-                obj.as_object_mut()
-                    .unwrap()
-                    .insert_unchecked(Property::Type, JmapValue::Str("FoundationDb".into()));
-                obj
             }
             TracingStore::PostgreSql(obj) => {
                 let mut obj = obj.into_value();
@@ -47313,9 +46975,6 @@ impl RegistryJsonPatch for TracingStore {
             match object_type(&pointer, &value)? {
                 TracingStoreType::Disabled => *self = TracingStore::Disabled,
                 TracingStoreType::Default => *self = TracingStore::Default,
-                TracingStoreType::FoundationDb => {
-                    *self = TracingStore::FoundationDb(Default::default())
-                }
                 TracingStoreType::PostgreSql => {
                     *self = TracingStore::PostgreSql(Default::default())
                 }
@@ -47325,7 +46984,6 @@ impl RegistryJsonPatch for TracingStore {
         match self {
             TracingStore::Disabled => pointer.assert_eof(),
             TracingStore::Default => pointer.assert_eof(),
-            TracingStore::FoundationDb(inner) => inner.patch(pointer, value),
             TracingStore::PostgreSql(inner) => inner.patch(pointer, value),
             TracingStore::MySql(inner) => inner.patch(pointer, value),
         }
@@ -47337,7 +46995,6 @@ impl TracingStore {
         match self {
             TracingStore::Disabled => TracingStoreType::Disabled,
             TracingStore::Default => TracingStoreType::Default,
-            TracingStore::FoundationDb(_) => TracingStoreType::FoundationDb,
             TracingStore::PostgreSql(_) => TracingStoreType::PostgreSql,
             TracingStore::MySql(_) => TracingStoreType::MySql,
         }
@@ -47899,62 +47556,6 @@ impl RegistryJsonPropertyPatch for WebHook {
             Some(Property::Lossy) => self.lossy.patch(pointer, value),
             Some(Property::Events) => self.events.patch(pointer, value),
             Some(Property::EventsPolicy) => self.events_policy.patch(pointer, value),
-            Some(Property::Type) => Ok(MaybeUnpatched::Unpatched {
-                property: Property::Type,
-                value,
-            }),
-            _ => Err(PatchError::new(pointer, "Invalid property")),
-        }
-    }
-}
-
-impl ZenohCoordinator {
-    fn validate(&self, errors: &mut Vec<ValidationError>) -> bool {
-        let neb = errors.len();
-        let value = &self.config;
-        if value.is_empty() {
-            errors.push(ValidationError::required(Property::Config));
-        }
-        errors.len() == neb
-    }
-}
-
-impl Pickle for ZenohCoordinator {
-    fn pickle(&self, out: &mut Vec<u8>) {
-        self.config.pickle(out);
-    }
-
-    fn unpickle(stream: &mut crate::pickle::PickledStream<'_>) -> Option<Self> {
-        let mut this = Self::default();
-        this.config = Pickle::unpickle(stream)?;
-        Some(this)
-    }
-}
-
-impl Default for ZenohCoordinator {
-    fn default() -> Self {
-        Self {
-            config: Default::default(),
-        }
-    }
-}
-
-impl IntoValue for ZenohCoordinator {
-    fn into_value(self) -> JmapValue<'static> {
-        let mut map = jmap_tools::Map::with_capacity(3);
-        map.insert_unchecked(Property::Config, self.config.into_value());
-        JmapValue::Object(map)
-    }
-}
-
-impl RegistryJsonPropertyPatch for ZenohCoordinator {
-    fn patch_property<'x>(
-        &mut self,
-        mut pointer: JsonPointerPatch<'_>,
-        value: JmapValue<'x>,
-    ) -> PatchResult<'x> {
-        match pointer.next_property() {
-            Some(Property::Config) => self.config.patch(pointer, value),
             Some(Property::Type) => Ok(MaybeUnpatched::Unpatched {
                 property: Property::Type,
                 value,

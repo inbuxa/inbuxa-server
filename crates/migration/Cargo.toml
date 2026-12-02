@@ -12,10 +12,6 @@ spam-filter = { path =  "../spam-filter" }
 registry = { path =  "../registry" }
 tokio = { version = "1.53", features = ["net", "macros"] }
 
-[features]
-test_mode = []
-enterprise = []
-
 [dev-dependencies]
 tokio = { version = "1.53", features = ["full"] }
 

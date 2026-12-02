@@ -14,6 +14,9 @@ pub mod query;
 pub mod startup;
 pub mod write;
 
+// inbuxa: settings saved with a backend this server no longer has
+pub mod retired;
+
 // inbuxa: the audit log's view of registry writes (audit-hold-lock spec,
 // AU-1.10)
 pub mod hook;
@@ -95,14 +98,23 @@ pub enum RegistryFilterValue {
 impl Deserialize for Object {
     fn deserialize_with_key(key: &[u8], bytes: &[u8]) -> trc::Result<Self> {
         let revision = xxhash_rust::xxh3::xxh3_64(bytes);
-        ObjectType::from_id(key.deserialize_be_u16(0)?)
+        let object_type = ObjectType::from_id(key.deserialize_be_u16(0)?);
+        object_type
             .and_then(|object_id| ObjectInner::unpickle(object_id, &mut PickledStream::new(bytes)?))
             .map(|inner| Object { revision, inner })
             .ok_or_else(|| {
-                trc::EventType::Registry(trc::RegistryEvent::DeserializationError)
+                let err = trc::EventType::Registry(trc::RegistryEvent::DeserializationError)
                     .into_err()
                     .caused_by(trc::location!())
-                    .ctx(trc::Key::Value, bytes)
+                    .ctx(trc::Key::Value, bytes);
+                // inbuxa: a setting saved with a backend this server no
+                // longer has says which one, so the error says what to change
+                match object_type.and_then(|object_type| {
+                    registry::retired::retired_backend_details(object_type, bytes)
+                }) {
+                    Some(details) => err.details(details),
+                    None => err,
+                }
             })
     }
 

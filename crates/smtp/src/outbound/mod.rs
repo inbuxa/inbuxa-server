@@ -156,13 +156,6 @@ impl Status<HostResponse<Box<str>>, ErrorDetails> {
         })
     }
 
-    pub fn local_error() -> Self {
-        Status::TemporaryFailure(ErrorDetails {
-            entity: "localhost".into(),
-            details: Error::ConnectionError("Could not deliver message locally.".into()),
-        })
-    }
-
     pub fn from_mail_auth_error(entity: &str, err: mail_auth::Error) -> Self {
         match &err {
             mail_auth::Error::Dns(mail_auth::DnsError::RecordNotFound(code)) => {

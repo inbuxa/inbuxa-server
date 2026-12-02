@@ -759,15 +759,6 @@ END:VCARD
 }
 
 impl Account {
-    pub async fn spam_training_sample_ids(&self) -> Vec<Id> {
-        self.registry_query_ids(
-            ObjectType::SpamTrainingSample,
-            Vec::<(&str, &str)>::new(),
-            Vec::<&str>::new(),
-        )
-        .await
-    }
-
     pub async fn spam_training_samples(&self) -> Vec<(Id, SpamTrainingSample)> {
         self.registry_get_all().await
     }

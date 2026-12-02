@@ -207,22 +207,6 @@ impl DavResources {
 }
 
 impl DavResource {
-    pub fn is_child_of(&self, parent_id: u32) -> bool {
-        match &self.data {
-            DavResourceMetadata::File { parent_id: id, .. } => id.is_some_and(|id| id == parent_id),
-            DavResourceMetadata::CalendarEvent { names, .. } => {
-                names.iter().any(|name| name.parent_id == parent_id)
-            }
-            DavResourceMetadata::ContactCard { names } => {
-                names.iter().any(|name| name.parent_id == parent_id)
-            }
-            DavResourceMetadata::CalendarEventNotification { names } => {
-                names.is_empty() && parent_id == SCHEDULE_INBOX_ID
-            }
-            _ => false,
-        }
-    }
-
     pub fn parent_id(&self) -> Option<u32> {
         match &self.data {
             DavResourceMetadata::File { parent_id, .. } => *parent_id,

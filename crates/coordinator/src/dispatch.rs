@@ -18,10 +18,6 @@ impl Coordinator {
             }
             #[cfg(feature = "nats")]
             Coordinator::Nats(store) => store.publish(topic, message).await,
-            #[cfg(feature = "zenoh")]
-            Coordinator::Zenoh(store) => store.publish(topic, message).await,
-            #[cfg(feature = "kafka")]
-            Coordinator::Kafka(store) => store.publish(topic, message).await,
             Coordinator::None => Err(trc::StoreEvent::NotSupported.into_err()),
         }
     }
@@ -34,10 +30,6 @@ impl Coordinator {
             }
             #[cfg(feature = "nats")]
             Coordinator::Nats(store) => store.subscribe(topic).await,
-            #[cfg(feature = "zenoh")]
-            Coordinator::Zenoh(store) => store.subscribe(topic).await,
-            #[cfg(feature = "kafka")]
-            Coordinator::Kafka(store) => store.subscribe(topic).await,
             Coordinator::None => Err(trc::StoreEvent::NotSupported.into_err()),
         }
     }
@@ -77,10 +69,6 @@ impl PubSubStream {
             PubSubStream::RedisCluster(stream) => stream.next().await,
             #[cfg(feature = "nats")]
             PubSubStream::Nats(stream) => stream.next().await,
-            #[cfg(feature = "zenoh")]
-            PubSubStream::Zenoh(stream) => stream.next().await,
-            #[cfg(feature = "kafka")]
-            PubSubStream::Kafka(stream) => stream.next().await,
             PubSubStream::Unimplemented => None,
         }
     }
@@ -93,10 +81,6 @@ impl Msg {
             Msg::Redis(msg) => msg.get_payload_bytes(),
             #[cfg(feature = "nats")]
             Msg::Nats(msg) => msg.payload.as_ref(),
-            #[cfg(feature = "zenoh")]
-            Msg::Zenoh(msg) => msg.as_slice(),
-            #[cfg(feature = "kafka")]
-            Msg::Kafka(msg) => msg.as_slice(),
             Msg::Unimplemented => &[],
         }
     }

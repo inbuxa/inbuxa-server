@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{Store, registry::bootstrap::Bootstrap};
@@ -17,10 +19,6 @@ impl Store {
         match config {
             #[cfg(feature = "rocks")]
             DataStore::RocksDb(store) => crate::backend::rocksdb::RocksDbStore::open(store).await,
-            #[cfg(feature = "foundation")]
-            DataStore::FoundationDb(store) => {
-                crate::backend::foundationdb::FdbStore::open(store).await
-            }
             #[cfg(feature = "postgres")]
             DataStore::PostgreSql(store) => {
                 crate::backend::postgres::PostgresStore::open(store).await
@@ -34,15 +32,9 @@ impl Store {
     }
 
     pub async fn build_tracing(bp: &mut Bootstrap) -> Option<Self> {
-        let result = match bp.setting_infallible::<TracingStore>().await {
+        let result = match bp.setting_unless_retired::<TracingStore>().await? {
             TracingStore::Disabled => Ok(None),
             TracingStore::Default => Ok(Some(bp.data_store.clone())),
-            #[cfg(feature = "foundation")]
-            TracingStore::FoundationDb(store) => {
-                crate::backend::foundationdb::FdbStore::open(store)
-                    .await
-                    .map(Some)
-            }
             #[cfg(feature = "postgres")]
             TracingStore::PostgreSql(store) => crate::backend::postgres::PostgresStore::open(store)
                 .await
@@ -64,15 +56,9 @@ impl Store {
     }
 
     pub async fn build_metrics(bp: &mut Bootstrap) -> Option<Self> {
-        let result = match bp.setting_infallible::<MetricsStore>().await {
+        let result = match bp.setting_unless_retired::<MetricsStore>().await? {
             MetricsStore::Disabled => Ok(None),
             MetricsStore::Default => Ok(Some(bp.data_store.clone())),
-            #[cfg(feature = "foundation")]
-            MetricsStore::FoundationDb(store) => {
-                crate::backend::foundationdb::FdbStore::open(store)
-                    .await
-                    .map(Some)
-            }
             #[cfg(feature = "postgres")]
             MetricsStore::PostgreSql(store) => crate::backend::postgres::PostgresStore::open(store)
                 .await

@@ -17,8 +17,5 @@ mail-parser = { version = "0.11", features = ["full_encoding"] }
 tokio = { version = "1.53", features = ["full"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
-[features]
-test_mode = []
-
 [lints]
 workspace = true

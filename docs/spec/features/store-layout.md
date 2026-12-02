@@ -86,8 +86,8 @@ before January, else 27.7. Release candidates may carry it before then.
 - **SL-10.** On PostgreSQL, MySQL and SQLite, the counter table `y` gets a
   nullable expiry column `e`. A counter with an expiry is written as one
   row, `(k, v, e)`, instead of a counter row in `y` plus an expiry marker
-  row in `m`. RocksDB and FoundationDB keep today's form, and the step does
-  nothing there except write the mark.
+  row in `m`. RocksDB keeps today's form, and the step does nothing
+  there except write the mark.
 - **SL-11.** The column is added at boot by every build that has it, before
   any step runs, so a node is never without it. The step fills `e` from each
   counter's marker (an upsert adding 0 and keeping the later expiry), then

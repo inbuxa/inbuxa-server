@@ -212,16 +212,6 @@ impl Hash for Email {
 }
 
 impl Email {
-    pub fn classifier_parts(&self) -> Option<(&str, &str)> {
-        // Returns (local@, @domain)
-        if self.is_valid() {
-            let at_pos = self.address.find('@')?;
-            Some((&self.address[..=at_pos], &self.address[at_pos..]))
-        } else {
-            None
-        }
-    }
-
     pub fn is_valid(&self) -> bool {
         self.domain_part.sld.is_some() && !self.local_part.is_empty()
     }

@@ -102,14 +102,6 @@ pub struct Rcpt {
     pub max_recipients: IfBlock,
 }
 
-#[derive(Debug, Default, Clone)]
-pub enum AddressMapping {
-    Enable,
-    Custom(IfBlock),
-    #[default]
-    Disable,
-}
-
 #[derive(Clone)]
 pub struct Data {
     pub script: IfBlock,

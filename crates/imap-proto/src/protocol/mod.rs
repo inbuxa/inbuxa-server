@@ -253,14 +253,6 @@ pub fn quoted_or_literal_encoded_string_or_nil(
     }
 }
 
-pub fn quoted_string_or_nil(buf: &mut Vec<u8>, text: Option<&str>) {
-    if let Some(text) = text {
-        quoted_string(buf, text);
-    } else {
-        buf.extend_from_slice(b"NIL");
-    }
-}
-
 pub fn literal_string(buf: &mut Vec<u8>, text: &[u8]) {
     buf.push(b'{');
     buf.extend_from_slice(text.len().to_string().as_bytes());

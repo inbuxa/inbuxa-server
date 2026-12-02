@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc::{self, error::TrySendError};
 
-use crate::{Event, EventDetails, EventType, Level, TOTAL_EVENT_COUNT};
+use crate::{Event, EventDetails, Level, TOTAL_EVENT_COUNT};
 
 use super::{
     USIZE_BITS,
@@ -79,15 +79,6 @@ impl SubscriberBuilder {
             interests: Default::default(),
             lossy: true,
         }
-    }
-
-    pub fn with_default_interests(mut self, level: Level) -> Self {
-        for event in EventType::variants() {
-            if event.level() >= level {
-                self.interests.set(*event);
-            }
-        }
-        self
     }
 
     pub fn with_interests(mut self, interests: Interests) -> Self {

@@ -205,8 +205,6 @@ pub struct LookupStores {
 pub enum Store {
     #[cfg(feature = "sqlite")]
     SQLite(Arc<backend::sqlite::SqliteStore>),
-    #[cfg(feature = "foundation")]
-    FoundationDb(Arc<backend::foundationdb::FdbStore>),
     #[cfg(feature = "postgres")]
     PostgreSQL(Arc<backend::postgres::PostgresStore>),
     #[cfg(feature = "mysql")]
@@ -280,13 +278,6 @@ pub struct RegistryStoreInner {
 impl From<backend::sqlite::SqliteStore> for Store {
     fn from(store: backend::sqlite::SqliteStore) -> Self {
         Self::SQLite(Arc::new(store))
-    }
-}
-
-#[cfg(feature = "foundation")]
-impl From<backend::foundationdb::FdbStore> for Store {
-    fn from(store: backend::foundationdb::FdbStore) -> Self {
-        Self::FoundationDb(Arc::new(store))
     }
 }
 
@@ -633,17 +624,6 @@ impl Value<'_> {
             Value::Null => "".into(),
         }
     }
-
-    pub fn into_lower_string(self) -> String {
-        match self {
-            Value::Text(s) => s.as_ref().to_lowercase(),
-            Value::Integer(i) => i.to_string(),
-            Value::Bool(b) => b.to_string(),
-            Value::Float(f) => f.to_string(),
-            Value::Blob(b) => String::from_utf8_lossy(b.as_ref()).to_lowercase(),
-            Value::Null => "".into(),
-        }
-    }
 }
 
 impl From<Row> for Vec<String> {
@@ -711,8 +691,6 @@ impl Store {
         match (self, other) {
             #[cfg(feature = "sqlite")]
             (Store::SQLite(a), Store::SQLite(b)) => Arc::ptr_eq(a, b),
-            #[cfg(feature = "foundation")]
-            (Store::FoundationDb(a), Store::FoundationDb(b)) => Arc::ptr_eq(a, b),
             #[cfg(feature = "postgres")]
             (Store::PostgreSQL(a), Store::PostgreSQL(b)) => Arc::ptr_eq(a, b),
             #[cfg(feature = "mysql")]
@@ -756,15 +734,6 @@ impl Store {
     }
 
     #[inline(always)]
-    pub fn is_foundationdb(&self) -> bool {
-        match self {
-            #[cfg(feature = "foundation")]
-            Store::FoundationDb(_) => true,
-            _ => false,
-        }
-    }
-
-    #[inline(always)]
     pub fn is_ephemeral(&self) -> bool {
         matches!(self, Self::Ephemeral(_))
     }
@@ -775,8 +744,6 @@ impl std::fmt::Debug for Store {
         match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(_) => f.debug_tuple("SQLite").finish(),
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(_) => f.debug_tuple("FoundationDb").finish(),
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(_) => f.debug_tuple("PostgreSQL").finish(),
             #[cfg(feature = "mysql")]

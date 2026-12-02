@@ -194,9 +194,4 @@ impl Server {
         }
         Ok(())
     }
-
-    #[inline(always)]
-    pub fn generate_snowflake_id(&self) -> u64 {
-        self.inner.data.jmap_id_gen.generate()
-    }
 }

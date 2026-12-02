@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{
@@ -14,7 +16,7 @@ use registry::schema::{prelude::ObjectType, structs};
 #[allow(unreachable_patterns)]
 impl SearchStore {
     pub async fn build(bp: &mut Bootstrap) -> Option<Self> {
-        let result = match bp.setting_infallible::<structs::SearchStore>().await {
+        let result = match bp.setting_unless_retired::<structs::SearchStore>().await? {
             structs::SearchStore::Default => {
                 return Some(SearchStore::Store(bp.data_store.clone()));
             }
@@ -23,12 +25,6 @@ impl SearchStore {
             }
             structs::SearchStore::Meilisearch(meilisearch_store) => {
                 MeiliSearchStore::open(meilisearch_store).await
-            }
-            #[cfg(feature = "foundation")]
-            structs::SearchStore::FoundationDb(foundation_db_store) => {
-                crate::backend::foundationdb::FdbStore::open(foundation_db_store)
-                    .await
-                    .map(SearchStore::Store)
             }
             #[cfg(feature = "postgres")]
             structs::SearchStore::PostgreSql(postgre_sql_store) => {

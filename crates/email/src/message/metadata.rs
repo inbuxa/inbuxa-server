@@ -740,11 +740,6 @@ impl ArchivedMessageMetadataPart {
             .unwrap_or(&ArchivedMetadataHeaderValue::Empty)
     }
 
-    pub fn content_description(&self) -> Option<&str> {
-        self.header_value(&MetadataHeaderName::ContentDescription)
-            .and_then(|header| header.as_text())
-    }
-
     pub fn content_disposition(&self) -> Option<&ArchivedMetadataContentType> {
         self.header_value(&MetadataHeaderName::ContentDisposition)
             .and_then(|header| header.as_content_type())
@@ -752,11 +747,6 @@ impl ArchivedMessageMetadataPart {
 
     pub fn content_id(&self) -> Option<&str> {
         self.header_value(&MetadataHeaderName::ContentId)
-            .and_then(|header| header.as_text())
-    }
-
-    pub fn content_transfer_encoding(&self) -> Option<&str> {
-        self.header_value(&MetadataHeaderName::ContentTransferEncoding)
             .and_then(|header| header.as_text())
     }
 
@@ -1161,10 +1151,6 @@ impl ArchivedMetadataContentType {
     pub fn is_attachment(&self) -> bool {
         self.c_type.eq_ignore_ascii_case("attachment")
     }
-
-    pub fn is_inline(&self) -> bool {
-        self.c_type.eq_ignore_ascii_case("inline")
-    }
 }
 
 impl ArchivedMetadataHeaderValue {
@@ -1226,12 +1212,6 @@ impl ArchivedMetadataHeader {
     #[inline(always)]
     pub fn value_range(&self) -> Range<usize> {
         (self.base_offset.to_native() as usize + self.start.to_native() as usize)
-            ..(self.base_offset.to_native() as usize + self.end.to_native() as usize)
-    }
-
-    #[inline(always)]
-    pub fn name_value_range(&self) -> Range<usize> {
-        (self.base_offset.to_native() as usize)
             ..(self.base_offset.to_native() as usize + self.end.to_native() as usize)
     }
 }

@@ -8,7 +8,6 @@
 
 #![warn(clippy::large_futures)]
 
-pub mod bimap;
 pub mod cache;
 pub mod chained_bytes;
 pub mod cheeky_hash;

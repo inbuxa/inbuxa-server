@@ -6,14 +6,10 @@
  * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
-use super::DocumentSet;
 use crate::{
     Deserialize, IterateParams, Key, QueryResult, SUBSPACE_COUNTER, SUBSPACE_INDEXES,
     SUBSPACE_LOGS, Store, U32_LEN, Value, ValueKey,
-    write::{
-        AnyClass, AnyKey, AssignedIds, Batch, BatchBuilder, Operation, ValueClass, ValueOp,
-        key::{DeserializeBigEndian, KeySerializer},
-    },
+    write::{AnyKey, AssignedIds, Batch, BatchBuilder, ValueClass, key::KeySerializer},
 };
 use compact_str::ToCompactString;
 use std::time::Instant;
@@ -28,8 +24,6 @@ impl Store {
         match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.get_value(key).await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.get_value(key).await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.get_value(key).await,
             #[cfg(feature = "mysql")]
@@ -138,8 +132,6 @@ impl Store {
         match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.key_exists(key).await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.key_exists(key).await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.key_exists(key).await,
             #[cfg(feature = "mysql")]
@@ -176,8 +168,6 @@ impl Store {
         let result = match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.iterate(params, cb).await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.iterate(params, cb).await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.iterate(params, cb).await,
             #[cfg(feature = "mysql")]
@@ -236,8 +226,6 @@ impl Store {
         match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.get_counter(key).await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.get_counter(key).await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.get_counter(key).await,
             #[cfg(feature = "mysql")]
@@ -307,8 +295,6 @@ impl Store {
         let result = match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.write(batch).await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.write(batch).await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.write(batch).await,
             #[cfg(feature = "mysql")]
@@ -361,8 +347,6 @@ impl Store {
         match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.purge_store().await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.purge_store().await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.purge_store().await,
             #[cfg(feature = "mysql")]
@@ -423,8 +407,6 @@ impl Store {
         match self {
             #[cfg(feature = "sqlite")]
             Self::SQLite(store) => store.delete_range(from, to).await,
-            #[cfg(feature = "foundation")]
-            Self::FoundationDb(store) => store.delete_range(from, to).await,
             #[cfg(feature = "postgres")]
             Self::PostgreSQL(store) => store.delete_range(from, to).await,
             #[cfg(feature = "mysql")]
@@ -438,85 +420,6 @@ impl Store {
             Self::None => Err(trc::StoreEvent::NotConfigured.into()),
         }
         .caused_by(trc::location!())
-    }
-
-    pub async fn delete_documents(
-        &self,
-        subspace: u8,
-        account_id: u32,
-        collection: u8,
-        collection_offset: Option<usize>,
-        document_ids: &impl DocumentSet,
-    ) -> trc::Result<()> {
-        // Serialize keys
-        let (from_key, to_key) = if collection_offset.is_some() {
-            (
-                KeySerializer::new(U32_LEN + 2)
-                    .write(account_id)
-                    .write(collection),
-                KeySerializer::new(U32_LEN + 2)
-                    .write(account_id)
-                    .write(collection + 1),
-            )
-        } else {
-            (
-                KeySerializer::new(U32_LEN).write(account_id),
-                KeySerializer::new(U32_LEN).write(account_id + 1),
-            )
-        };
-
-        // Find keys to delete
-        let mut delete_keys = Vec::new();
-        self.iterate(
-            IterateParams::new(
-                AnyKey {
-                    subspace,
-                    key: from_key.finalize(),
-                },
-                AnyKey {
-                    subspace,
-                    key: to_key.finalize(),
-                },
-            )
-            .no_values(),
-            |key, _| {
-                if collection_offset.is_none_or(|offset| {
-                    key.get(key.len() - U32_LEN - offset).copied() == Some(collection)
-                }) {
-                    let document_id = key.deserialize_be_u32(key.len() - U32_LEN)?;
-                    if document_ids.contains(document_id) {
-                        delete_keys.push(key.to_vec());
-                    }
-                }
-
-                Ok(true)
-            },
-        )
-        .await
-        .caused_by(trc::location!())?;
-
-        // Remove keys
-        let mut batch = BatchBuilder::new();
-
-        for key in delete_keys {
-            if batch.is_large_batch() {
-                self.write(std::mem::take(&mut batch).build_all())
-                    .await
-                    .caused_by(trc::location!())?;
-            }
-            batch.any_op(Operation::Value {
-                class: ValueClass::Any(AnyClass { subspace, key }),
-                op: ValueOp::Clear,
-            });
-        }
-
-        if !batch.is_empty() {
-            self.write(batch.build_all())
-                .await
-                .caused_by(trc::location!())?;
-        }
-
-        Ok(())
     }
 
     pub async fn danger_destroy_account(&self, account_id: u32) -> trc::Result<()> {
@@ -637,13 +540,6 @@ impl Store {
                 crate::sql_backend!(&store.primary, db => db.create_storage_tables().await)
             }
             _ => Ok(()),
-        }
-    }
-
-    pub fn invalidate_read_snapshot(&self) {
-        #[cfg(feature = "foundation")]
-        if let Self::FoundationDb(store) = self {
-            store.invalidate_read_snapshot();
         }
     }
 }

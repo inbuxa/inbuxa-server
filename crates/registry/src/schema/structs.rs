@@ -524,7 +524,6 @@ pub enum BlobStore {
     S3(S3Store),
     Azure(AzureStore),
     FileSystem(FileSystemStore),
-    FoundationDb(FoundationDbStore),
     PostgreSql(PostgreSqlStore),
     MySql(MySqlStore),
 }
@@ -535,7 +534,6 @@ pub enum BlobStoreBase {
     S3(S3Store),
     Azure(AzureStore),
     FileSystem(FileSystemStore),
-    FoundationDb(FoundationDbStore),
     PostgreSql(PostgreSqlStore),
     MySql(MySqlStore),
 }
@@ -799,9 +797,7 @@ pub struct ClusterTaskGroupProperties {
 pub enum Coordinator {
     Disabled,
     Default,
-    Kafka(KafkaCoordinator),
     Nats(NatsCoordinator),
-    Zenoh(ZenohCoordinator),
     Redis(RedisStore),
     RedisCluster(RedisClusterStore),
     RedisSentinel(RedisSentinelStore),
@@ -910,7 +906,6 @@ pub struct DataRetention {
 pub enum DataStore {
     RocksDb(RocksDbStore),
     Sqlite(SqliteStore),
-    FoundationDb(FoundationDbStore),
     PostgreSql(PostgreSqlStore),
     MySql(MySqlStore),
 }
@@ -2956,23 +2951,6 @@ pub struct FileSystemStore {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct FoundationDbStore {
-    #[serde(rename = "clusterFile")]
-    pub cluster_file: Option<String>,
-    #[serde(rename = "datacenterId")]
-    pub datacenter_id: Option<String>,
-    #[serde(rename = "machineId")]
-    pub machine_id: Option<String>,
-    #[serde(rename = "transactionRetryDelay")]
-    pub transaction_retry_delay: Option<Duration>,
-    #[serde(rename = "transactionRetryLimit")]
-    pub transaction_retry_limit: Option<u64>,
-    #[serde(rename = "transactionTimeout")]
-    pub transaction_timeout: Option<Duration>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct FtrlParameters {
     #[serde(rename = "alpha")]
     pub alpha: Float,
@@ -3284,19 +3262,6 @@ pub struct JokerAuthUsernamePassword {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct KafkaCoordinator {
-    #[serde(rename = "brokers")]
-    pub brokers: Map<String>,
-    #[serde(rename = "groupId")]
-    pub group_id: String,
-    #[serde(rename = "timeoutMessage")]
-    pub timeout_message: Duration,
-    #[serde(rename = "timeoutSession")]
-    pub timeout_session: Duration,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct LdapDirectory {
     #[serde(rename = "description")]
     pub description: String,
@@ -3565,7 +3530,6 @@ pub struct MetricsPrometheusProperties {
 pub enum MetricsStore {
     Disabled,
     Default,
-    FoundationDb(FoundationDbStore),
     PostgreSql(PostgreSqlStore),
     MySql(MySqlStore),
 }
@@ -4697,7 +4661,6 @@ pub enum SearchStore {
     Default,
     ElasticSearch(ElasticSearchStore),
     Meilisearch(MeilisearchStore),
-    FoundationDb(FoundationDbStore),
     PostgreSql(PostgreSqlStore),
     MySql(MySqlStore),
 }
@@ -6278,7 +6241,6 @@ pub struct TracerStdout {
 pub enum TracingStore {
     Disabled,
     Default,
-    FoundationDb(FoundationDbStore),
     PostgreSql(PostgreSqlStore),
     MySql(MySqlStore),
 }
@@ -6374,11 +6336,4 @@ pub struct WebHook {
     pub events: Map<trc::EventType>,
     #[serde(rename = "eventsPolicy")]
     pub events_policy: EventPolicy,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ZenohCoordinator {
-    #[serde(rename = "config")]
-    pub config: String,
 }

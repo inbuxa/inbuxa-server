@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use super::{
@@ -639,28 +641,6 @@ impl From<BlobOp> for ValueClass {
 }
 
 impl SearchIndex {
-    pub fn to_u8(&self) -> u8 {
-        match self {
-            SearchIndex::Email => 0,
-            SearchIndex::Calendar => 1,
-            SearchIndex::Contacts => 2,
-            SearchIndex::File => 3,
-            SearchIndex::Tracing => 4,
-            SearchIndex::InMemory => unreachable!(),
-        }
-    }
-
-    pub fn try_from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(SearchIndex::Email),
-            1 => Some(SearchIndex::Calendar),
-            2 => Some(SearchIndex::Contacts),
-            3 => Some(SearchIndex::File),
-            4 => Some(SearchIndex::Tracing),
-            _ => None,
-        }
-    }
-
     pub fn name(&self) -> &'static str {
         match self {
             SearchIndex::Email => "email",

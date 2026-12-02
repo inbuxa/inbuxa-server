@@ -166,14 +166,6 @@ impl<'x, T: JmapObject> SetRequest<'x, T> {
         }
     }
 
-    pub fn has_updates(&self) -> bool {
-        self.update.as_ref().is_some_and(|objs| !objs.is_empty())
-    }
-
-    pub fn has_creates(&self) -> bool {
-        self.create.as_ref().is_some_and(|objs| !objs.is_empty())
-    }
-
     pub fn unwrap_create(&mut self) -> VecMap<String, Value<'x, T::Property, T::Element>> {
         self.create.take().unwrap_or_default()
     }
@@ -287,30 +279,6 @@ impl<T: JmapObject> SetResponse<T> {
                 response.created_ids.insert(user_id.clone(), id);
             }
         }
-    }
-
-    pub fn get_object_by_id(
-        &mut self,
-        id: Id,
-    ) -> Option<&mut Value<'static, T::Property, T::Element>> {
-        if let Some(obj) = self.updated.get_mut(&id) {
-            if let Some(obj) = obj {
-                return Some(obj);
-            } else {
-                *obj = Some(Value::Object(Map::with_capacity(1)));
-                return obj.as_mut().unwrap().into();
-            }
-        }
-
-        (&mut self.created)
-            .into_iter()
-            .map(|(_, obj)| obj)
-            .find(|obj| {
-                obj.as_object_and_get(&Key::Property(T::ID_PROPERTY))
-                    .and_then(|v| v.as_element())
-                    .and_then(|v| v.as_id())
-                    .is_some_and(|oid| oid == id)
-            })
     }
 
     pub fn has_changes(&self) -> bool {

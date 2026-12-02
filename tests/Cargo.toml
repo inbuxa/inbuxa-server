@@ -7,40 +7,38 @@ edition = "2024"
 # `pending-rebuild` held the shared tests of features the fork hadn't rebuilt
 # yet. All nine are built and every gate is off, so the feature went on
 # 2026-09-19 (docs/spec/SPEC.md §2.2b).
-#default = ["sqlite", "postgres", "mysql", "rocks", "s3", "redis", "nats", "azure", "foundationdb"]
-#default = ["sqlite", "postgres", "mysql", "rocks", "s3", "redis", "foundationdb"]
+#default = ["sqlite", "postgres", "mysql", "rocks", "s3", "redis", "nats", "azure"]
+#default = ["sqlite", "postgres", "mysql", "rocks", "s3", "redis"]
 default = ["rocks", "sqlite"]
 sqlite = ["store/sqlite", "directory/sqlite"]
-foundationdb = ["store/foundation", "common/foundation"]
 postgres = ["store/postgres", "directory/postgres"]
 mysql = ["store/mysql", "directory/mysql"]
 rocks = ["store/rocks"]
 s3 = ["store/s3"]
 redis = ["store/redis", "coordinator/redis"]
 nats = ["coordinator/nats"]
-kafka = ["coordinator/kafka"]
 azure = ["store/azure"]
 
 [dev-dependencies]
 store = { path = "../crates/store", features = ["test_mode"] }
 nlp = { path = "../crates/nlp" }
 directory = { path = "../crates/directory", features = ["test_mode"] }
-coordinator = { path = "../crates/coordinator", features = ["test_mode"] }
+coordinator = { path = "../crates/coordinator" }
 jmap = { path = "../crates/jmap", features = ["test_mode"] }
 jmap_proto = { path = "../crates/jmap-proto" }
-imap = { path = "../crates/imap", features = ["test_mode"] }
+imap = { path = "../crates/imap" }
 imap_proto = { path = "../crates/imap-proto" }
 types = { path = "../crates/types" }
 dav = { path = "../crates/dav", features = ["test_mode"] }
 dav-proto = { path = "../crates/dav-proto", features = ["test_mode"] }
 calcard = { version = "0.3", features = ["rkyv"] }
-groupware = { path = "../crates/groupware", features = ["test_mode"] }
-http = { path = "../crates/http", features = ["test_mode"] }
-http_proto = { path = "../crates/http-proto", features = ["test_mode"]  }
-scim = { path = "../crates/scim", features = ["test_mode"] }
+groupware = { path = "../crates/groupware" }
+http = { path = "../crates/http" }
+http_proto = { path = "../crates/http-proto" }
+scim = { path = "../crates/scim" }
 scim-proto = { path = "../crates/scim-proto" }
 services = { path = "../crates/services", features = ["test_mode"] }
-pop3 = { path = "../crates/pop3", features = ["test_mode"] }
+pop3 = { path = "../crates/pop3" }
 smtp = { path = "../crates/smtp", features = ["test_mode"] }
 common = { path = "../crates/common", features = ["test_mode"] }
 registry = { path = "../crates/registry" }
@@ -49,7 +47,7 @@ inbuxa-relay-proto = { path = "../crates/relay-proto" }
 email = { path = "../crates/email", features = ["test_mode"] }
 spam-filter = { path = "../crates/spam-filter", features = ["test_mode"] }
 trc = { path = "../crates/trc", features = [] }
-managesieve = { path = "../crates/managesieve", features = ["test_mode"] }
+managesieve = { path = "../crates/managesieve" }
 migration = { path = "../crates/migration" }
 smtp-proto = { version = "0.2" }
 mail-auth = { version = "0.13", features = ["test"] }

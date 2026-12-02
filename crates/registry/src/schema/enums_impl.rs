@@ -869,7 +869,6 @@ impl EnumImpl for BlobStoreBaseType {
             b"S3" => BlobStoreBaseType::S3,
             b"Azure" => BlobStoreBaseType::Azure,
             b"FileSystem" => BlobStoreBaseType::FileSystem,
-            b"FoundationDb" => BlobStoreBaseType::FoundationDb,
             b"PostgreSql" => BlobStoreBaseType::PostgreSql,
             b"MySql" => BlobStoreBaseType::MySql,
         }
@@ -880,7 +879,6 @@ impl EnumImpl for BlobStoreBaseType {
             BlobStoreBaseType::S3 => "S3",
             BlobStoreBaseType::Azure => "Azure",
             BlobStoreBaseType::FileSystem => "FileSystem",
-            BlobStoreBaseType::FoundationDb => "FoundationDb",
             BlobStoreBaseType::PostgreSql => "PostgreSql",
             BlobStoreBaseType::MySql => "MySql",
         }
@@ -895,7 +893,6 @@ impl EnumImpl for BlobStoreBaseType {
             0 => Some(BlobStoreBaseType::S3),
             1 => Some(BlobStoreBaseType::Azure),
             2 => Some(BlobStoreBaseType::FileSystem),
-            3 => Some(BlobStoreBaseType::FoundationDb),
             4 => Some(BlobStoreBaseType::PostgreSql),
             5 => Some(BlobStoreBaseType::MySql),
             _ => None,
@@ -933,7 +930,6 @@ impl EnumImpl for BlobStoreType {
             b"S3" => BlobStoreType::S3,
             b"Azure" => BlobStoreType::Azure,
             b"FileSystem" => BlobStoreType::FileSystem,
-            b"FoundationDb" => BlobStoreType::FoundationDb,
             b"PostgreSql" => BlobStoreType::PostgreSql,
             b"MySql" => BlobStoreType::MySql,
         }
@@ -946,7 +942,6 @@ impl EnumImpl for BlobStoreType {
             BlobStoreType::S3 => "S3",
             BlobStoreType::Azure => "Azure",
             BlobStoreType::FileSystem => "FileSystem",
-            BlobStoreType::FoundationDb => "FoundationDb",
             BlobStoreType::PostgreSql => "PostgreSql",
             BlobStoreType::MySql => "MySql",
         }
@@ -963,7 +958,6 @@ impl EnumImpl for BlobStoreType {
             2 => Some(BlobStoreType::S3),
             3 => Some(BlobStoreType::Azure),
             4 => Some(BlobStoreType::FileSystem),
-            5 => Some(BlobStoreType::FoundationDb),
             6 => Some(BlobStoreType::PostgreSql),
             7 => Some(BlobStoreType::MySql),
             _ => None,
@@ -1399,9 +1393,7 @@ impl EnumImpl for CoordinatorType {
             value.as_bytes(),
             b"Disabled" => CoordinatorType::Disabled,
             b"Default" => CoordinatorType::Default,
-            b"Kafka" => CoordinatorType::Kafka,
             b"Nats" => CoordinatorType::Nats,
-            b"Zenoh" => CoordinatorType::Zenoh,
             b"Redis" => CoordinatorType::Redis,
             b"RedisCluster" => CoordinatorType::RedisCluster,
             b"RedisSentinel" => CoordinatorType::RedisSentinel,
@@ -1412,9 +1404,7 @@ impl EnumImpl for CoordinatorType {
         match self {
             CoordinatorType::Disabled => "Disabled",
             CoordinatorType::Default => "Default",
-            CoordinatorType::Kafka => "Kafka",
             CoordinatorType::Nats => "Nats",
-            CoordinatorType::Zenoh => "Zenoh",
             CoordinatorType::Redis => "Redis",
             CoordinatorType::RedisCluster => "RedisCluster",
             CoordinatorType::RedisSentinel => "RedisSentinel",
@@ -1429,9 +1419,7 @@ impl EnumImpl for CoordinatorType {
         match id {
             0 => Some(CoordinatorType::Disabled),
             1 => Some(CoordinatorType::Default),
-            2 => Some(CoordinatorType::Kafka),
             3 => Some(CoordinatorType::Nats),
-            4 => Some(CoordinatorType::Zenoh),
             5 => Some(CoordinatorType::Redis),
             6 => Some(CoordinatorType::RedisCluster),
             7 => Some(CoordinatorType::RedisSentinel),
@@ -1626,7 +1614,6 @@ impl EnumImpl for DataStoreType {
             value.as_bytes(),
             b"RocksDb" => DataStoreType::RocksDb,
             b"Sqlite" => DataStoreType::Sqlite,
-            b"FoundationDb" => DataStoreType::FoundationDb,
             b"PostgreSql" => DataStoreType::PostgreSql,
             b"MySql" => DataStoreType::MySql,
         }
@@ -1636,7 +1623,6 @@ impl EnumImpl for DataStoreType {
         match self {
             DataStoreType::RocksDb => "RocksDb",
             DataStoreType::Sqlite => "Sqlite",
-            DataStoreType::FoundationDb => "FoundationDb",
             DataStoreType::PostgreSql => "PostgreSql",
             DataStoreType::MySql => "MySql",
         }
@@ -1650,7 +1636,6 @@ impl EnumImpl for DataStoreType {
         match id {
             0 => Some(DataStoreType::RocksDb),
             1 => Some(DataStoreType::Sqlite),
-            2 => Some(DataStoreType::FoundationDb),
             3 => Some(DataStoreType::PostgreSql),
             4 => Some(DataStoreType::MySql),
             _ => None,
@@ -5918,7 +5903,6 @@ impl EnumImpl for MetricsStoreType {
             value.as_bytes(),
             b"Disabled" => MetricsStoreType::Disabled,
             b"Default" => MetricsStoreType::Default,
-            b"FoundationDb" => MetricsStoreType::FoundationDb,
             b"PostgreSql" => MetricsStoreType::PostgreSql,
             b"MySql" => MetricsStoreType::MySql,
         }
@@ -5928,7 +5912,6 @@ impl EnumImpl for MetricsStoreType {
         match self {
             MetricsStoreType::Disabled => "Disabled",
             MetricsStoreType::Default => "Default",
-            MetricsStoreType::FoundationDb => "FoundationDb",
             MetricsStoreType::PostgreSql => "PostgreSql",
             MetricsStoreType::MySql => "MySql",
         }
@@ -5942,7 +5925,6 @@ impl EnumImpl for MetricsStoreType {
         match id {
             0 => Some(MetricsStoreType::Disabled),
             1 => Some(MetricsStoreType::Default),
-            2 => Some(MetricsStoreType::FoundationDb),
             3 => Some(MetricsStoreType::PostgreSql),
             4 => Some(MetricsStoreType::MySql),
             _ => None,
@@ -10168,7 +10150,6 @@ impl EnumImpl for SearchStoreType {
             b"Default" => SearchStoreType::Default,
             b"ElasticSearch" => SearchStoreType::ElasticSearch,
             b"Meilisearch" => SearchStoreType::Meilisearch,
-            b"FoundationDb" => SearchStoreType::FoundationDb,
             b"PostgreSql" => SearchStoreType::PostgreSql,
             b"MySql" => SearchStoreType::MySql,
         }
@@ -10179,7 +10160,6 @@ impl EnumImpl for SearchStoreType {
             SearchStoreType::Default => "Default",
             SearchStoreType::ElasticSearch => "ElasticSearch",
             SearchStoreType::Meilisearch => "Meilisearch",
-            SearchStoreType::FoundationDb => "FoundationDb",
             SearchStoreType::PostgreSql => "PostgreSql",
             SearchStoreType::MySql => "MySql",
         }
@@ -10194,7 +10174,6 @@ impl EnumImpl for SearchStoreType {
             0 => Some(SearchStoreType::Default),
             1 => Some(SearchStoreType::ElasticSearch),
             2 => Some(SearchStoreType::Meilisearch),
-            3 => Some(SearchStoreType::FoundationDb),
             4 => Some(SearchStoreType::PostgreSql),
             5 => Some(SearchStoreType::MySql),
             _ => None,
@@ -14565,7 +14544,6 @@ impl EnumImpl for TracingStoreType {
             value.as_bytes(),
             b"Disabled" => TracingStoreType::Disabled,
             b"Default" => TracingStoreType::Default,
-            b"FoundationDb" => TracingStoreType::FoundationDb,
             b"PostgreSql" => TracingStoreType::PostgreSql,
             b"MySql" => TracingStoreType::MySql,
         }
@@ -14575,7 +14553,6 @@ impl EnumImpl for TracingStoreType {
         match self {
             TracingStoreType::Disabled => "Disabled",
             TracingStoreType::Default => "Default",
-            TracingStoreType::FoundationDb => "FoundationDb",
             TracingStoreType::PostgreSql => "PostgreSql",
             TracingStoreType::MySql => "MySql",
         }
@@ -14589,7 +14566,6 @@ impl EnumImpl for TracingStoreType {
         match id {
             0 => Some(TracingStoreType::Disabled),
             1 => Some(TracingStoreType::Default),
-            2 => Some(TracingStoreType::FoundationDb),
             3 => Some(TracingStoreType::PostgreSql),
             4 => Some(TracingStoreType::MySql),
             _ => None,

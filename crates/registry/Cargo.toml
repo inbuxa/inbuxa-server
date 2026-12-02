@@ -15,9 +15,5 @@ mail-auth = { version = "0.13" }
 tokio = { version = "1.53", features = ["fs"] }
 lz4_flex = { version = "0.14", features = ["alloc"], default-features = false }
 
-[features]
-test_mode = []
-enterprise = []
-
 [lints]
 workspace = true

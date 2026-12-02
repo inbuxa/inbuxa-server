@@ -19,7 +19,6 @@ const ACME_NETWORK: &str = "stalwart-test-acme";
 
 const READY_TIMEOUT: Duration = Duration::from_secs(180);
 
-static FOUNDATIONDB: OnceCell<ContainerAsync<GenericImage>> = OnceCell::const_new();
 static POSTGRES: OnceCell<ContainerAsync<GenericImage>> = OnceCell::const_new();
 static MYSQL: OnceCell<ContainerAsync<GenericImage>> = OnceCell::const_new();
 static MARIADB: OnceCell<ContainerAsync<GenericImage>> = OnceCell::const_new();
@@ -84,57 +83,6 @@ pdnsutil activate-tsig-key stalwart.test stalwart-update-key primary
 pdnsutil set-meta stalwart.test TSIG-ALLOW-DNSUPDATE stalwart-update-key
 pdnsutil set-meta stalwart.test ALLOW-DNSUPDATE-FROM '0.0.0.0/0'
 "#;
-
-pub async fn ensure_foundationdb() {
-    let container = FOUNDATIONDB
-        .get_or_init(|| async {
-            GenericImage::new("foundationdb/foundationdb", "7.4.6")
-                .with_env_var("FDB_NETWORKING_MODE", "container")
-                .with_mapped_port(4500, 4500.tcp())
-                .with_startup_timeout(READY_TIMEOUT)
-                .with_container_name("stalwart-test-foundationdb")
-                .with_reuse(ReuseDirective::Always)
-                .start()
-                .await
-                .expect("Failed to start FoundationDB container")
-        })
-        .await;
-
-    let start = Instant::now();
-    loop {
-        if fdbcli(container, "status minimal")
-            .await
-            .contains("The database is available")
-        {
-            return;
-        }
-        let created = fdbcli(container, "configure new single memory").await;
-        if created.contains("Database created") || created.contains("Already exists") {
-            continue;
-        }
-        if start.elapsed() > READY_TIMEOUT {
-            panic!("Timed out configuring FoundationDB: {created}");
-        }
-        tokio::time::sleep(Duration::from_secs(2)).await;
-    }
-}
-
-async fn fdbcli(container: &ContainerAsync<GenericImage>, command: &str) -> String {
-    let mut result = container
-        .exec(
-            ExecCommand::new(["fdbcli", "--exec", command, "--timeout", "5"])
-                .with_cmd_ready_condition(CmdWaitFor::exit()),
-        )
-        .await
-        .expect("Failed to exec fdbcli");
-    let stdout = result.stdout_to_vec().await.unwrap_or_default();
-    let stderr = result.stderr_to_vec().await.unwrap_or_default();
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&stdout),
-        String::from_utf8_lossy(&stderr)
-    )
-}
 
 pub async fn ensure_postgres() {
     POSTGRES

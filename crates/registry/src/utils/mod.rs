@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::schema::prelude::{DkimSignature, Roles, SecretText};
@@ -33,15 +35,6 @@ impl DkimSignature {
             DkimSignature::Dkim1RsaSha256(signature) => &signature.private_key,
             DkimSignature::Dkim2Ed25519Sha256(signature) => &signature.private_key,
             DkimSignature::Dkim2RsaSha256(signature) => &signature.private_key,
-        }
-    }
-
-    pub fn private_key_mut(&mut self) -> &mut SecretText {
-        match self {
-            DkimSignature::Dkim1Ed25519Sha256(signature) => &mut signature.private_key,
-            DkimSignature::Dkim1RsaSha256(signature) => &mut signature.private_key,
-            DkimSignature::Dkim2Ed25519Sha256(signature) => &mut signature.private_key,
-            DkimSignature::Dkim2RsaSha256(signature) => &mut signature.private_key,
         }
     }
 }

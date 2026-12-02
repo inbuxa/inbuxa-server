@@ -1487,9 +1487,6 @@ default = "none"
 [object."x:FileSystemStore"]
 default = "none"
 
-[object."x:FoundationDbStore"]
-default = "none"
-
 [object."x:FtrlParameters"]
 default = "none"
 
@@ -1562,9 +1559,6 @@ apiKey = ["credential"]
 default = "none"
 [object."x:JokerAuthUsernamePassword".properties]
 password = ["credential"]
-
-[object."x:KafkaCoordinator"]
-default = "none"
 
 [object."x:LdapDirectory"]
 default = "none"
@@ -2413,6 +2407,3 @@ httpAuth = ["credential"]
 httpHeaders = ["credential"]
 signatureKey = ["credential"]
 url = ["network"]
-
-[object."x:ZenohCoordinator"]
-default = "none"

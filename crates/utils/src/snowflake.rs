@@ -114,13 +114,6 @@ impl SnowflakeIdGenerator {
         id & NODE_ID_MASK
     }
 
-    #[inline(always)]
-    pub fn past_id(&self, period: Duration) -> Option<u64> {
-        self.epoch.elapsed().ok().map(|elapsed| {
-            (elapsed.saturating_sub(period).as_millis() as u64) << (SEQUENCE_LEN + NODE_ID_LEN)
-        })
-    }
-
     pub fn is_valid(&self) -> bool {
         self.epoch.elapsed().is_ok()
     }

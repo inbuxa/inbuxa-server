@@ -142,53 +142,6 @@ impl Flag {
             Err(Cow::from("Null flags are not allowed."))
         }
     }
-
-    pub fn parse_jmap(value: String) -> Self {
-        if value.starts_with('$') {
-            hashify::tiny_map_ignore_case!(value.as_bytes(),
-                "$seen" => Flag::Seen,
-                "$draft" => Flag::Draft,
-                "$flagged" => Flag::Flagged,
-                "$answered" => Flag::Answered,
-                "$recent" => Flag::Recent,
-                "$important" => Flag::Important,
-                "$phishing" => Flag::Phishing,
-                "$junk" => Flag::Junk,
-                "$notjunk" => Flag::NotJunk,
-                "$deleted" => Flag::Deleted,
-                "$forwarded" => Flag::Forwarded,
-                "$mdnsent" => Flag::MDNSent,
-                "$autosent" => Flag::Autosent,
-                "$canunsubscribe" => Flag::CanUnsubscribe,
-                "$followed" => Flag::Followed,
-                "$hasattachment" => Flag::HasAttachment,
-                "$hasmemo" => Flag::HasMemo,
-                "$hasnoattachment" => Flag::HasNoAttachment,
-                "$imported" => Flag::Imported,
-                "$istrusted" => Flag::IsTrusted,
-                "$MailFlagBit0" => Flag::MailFlagBit0,
-                "$MailFlagBit1" => Flag::MailFlagBit1,
-                "$MailFlagBit2" => Flag::MailFlagBit2,
-                "$maskedemail" => Flag::MaskedEmail,
-                "$memo" => Flag::Memo,
-                "$muted" => Flag::Muted,
-                "$new" => Flag::New,
-                "$notify" => Flag::Notify,
-                "$unsubscribed" => Flag::Unsubscribed,
-            )
-            .unwrap_or_else(|| Flag::Keyword(value.into_boxed_str()))
-        } else {
-            let mut keyword = String::with_capacity(value.len());
-            for c in value.chars() {
-                if c.is_ascii_alphanumeric() {
-                    keyword.push(c);
-                } else {
-                    keyword.push('_');
-                }
-            }
-            Flag::Keyword(keyword.into_boxed_str())
-        }
-    }
 }
 
 pub fn parse_datetime(value: &[u8]) -> Result<i64> {

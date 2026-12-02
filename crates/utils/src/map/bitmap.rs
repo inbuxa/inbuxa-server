@@ -90,12 +90,6 @@ impl<T: BitmapItem> Bitmap<T> {
     }
 
     #[inline(always)]
-    pub fn with_item(mut self, item: T) -> Self {
-        self.insert(item);
-        self
-    }
-
-    #[inline(always)]
     pub fn remove(&mut self, item: T) {
         debug_assert!(item.is_valid());
         // inbuxa: clear the bit; XOR would set it when it wasn't set.

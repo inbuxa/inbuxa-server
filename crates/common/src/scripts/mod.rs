@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use std::sync::Arc;
@@ -37,15 +39,6 @@ pub fn into_sieve_value(value: Value) -> Variable {
         Value::Text(v) => Variable::String(v.into_owned().into()),
         Value::Blob(v) => Variable::String(v.into_owned().into_string().into()),
         Value::Null => Variable::default(),
-    }
-}
-
-pub fn into_store_value(value: Variable) -> Value<'static> {
-    match value {
-        Variable::String(v) => Value::Text(v.to_string().into()),
-        Variable::Integer(v) => Value::Integer(v),
-        Variable::Float(v) => Value::Float(v),
-        v => Value::Text(v.to_string().into_owned().into()),
     }
 }
 

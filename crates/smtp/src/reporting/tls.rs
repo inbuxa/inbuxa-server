@@ -24,7 +24,6 @@ use common::{
 use mail_auth::{
     flate2::{Compression, write::GzEncoder},
     mta_sts::{ReportUri, TlsRpt},
-    report::tlsrpt::{FailureDetails, PolicyDetails},
 };
 use registry::{
     schema::{
@@ -48,13 +47,6 @@ use trc::{AddContext, OutgoingReportEvent};
 pub struct TlsRptOptions {
     pub record: Arc<TlsRpt>,
     pub interval: AggregateFrequency,
-}
-
-#[derive(Debug, rkyv::Serialize, rkyv::Deserialize, rkyv::Archive, serde::Serialize)]
-pub struct TlsFormat {
-    pub rua: Vec<ReportUri>,
-    pub policy: PolicyDetails,
-    pub records: Vec<Option<FailureDetails>>,
 }
 
 #[cfg(feature = "test_mode")]

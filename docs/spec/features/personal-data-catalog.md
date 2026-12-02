@@ -131,7 +131,7 @@ These live in inbuxa's own key space (`SUBSPACE_INBUXA`) unless noted.
 
 | Source | Categories | Whose | Controlled by | Retention bound | Where / leaves host | Scope | Written by | Default |
 |---|---|---|---|---|---|---|---|---|
-| Stored traces (`x:Trace`) | network (IP, EHLO), identifier (envelope addresses, account names), metadata (message-ids, results) | correspondent, holder | `x:TracingStore`; `x:EventTracingLevel` | `x:DataRetention.holdTracesFor` (unset = unbounded) | data store, or a remote PostgreSQL/MySQL/FDB | server (records name accounts) | `common/src/telemetry/tracers/store.rs` `spawn_store_tracer`; purge `purge_spans` | **collected** (first boot inserts `TracingStore::Default` although the struct default is off); 30 d |
+| Stored traces (`x:Trace`) | network (IP, EHLO), identifier (envelope addresses, account names), metadata (message-ids, results) | correspondent, holder | `x:TracingStore`; `x:EventTracingLevel` | `x:DataRetention.holdTracesFor` (unset = unbounded) | data store, or a remote PostgreSQL/MySQL | server (records name accounts) | `common/src/telemetry/tracers/store.rs` `spawn_store_tracer`; purge `purge_spans` | **collected** (first boot inserts `TracingStore::Default` although the struct default is off); 30 d |
 | Trace search index | same keywords, lowercased | as above | `x:Search.indexTelemetry`, `indexTracingFields` | purged with the traces | search store | server | `index.rs` `trace_search_document` | indexed |
 | Stored metrics | none personal (aggregates) | — | `x:MetricsStore`, `x:Metrics` | `holdMetricsFor` | data store | server | `telemetry/metrics/store.rs` | collected, 90 d |
 | Log file | network (**client IP on every in-session line**, from the span), identifier (MAIL FROM, RCPT TO, account names), metadata (message-ids). No subject key exists; bodies only in trace-level raw-I/O events | correspondent, holder, administrator | `x:TracerLog` (`level`, `events`, `path`, `rotate`, `format`: text or JSON lines) | **unbounded: rotated daily, never deleted** | log file (`/var/log/inbuxa`); read back as `x:Log` and fed to Explain | server | `common/src/telemetry/tracers/log.rs` | **collected, info level** |
@@ -173,11 +173,11 @@ These live in inbuxa's own key space (`SUBSPACE_INBUXA`) unless noted.
 | Registry object | Receives | Default |
 |---|---|---|
 | `x:DataStore` | everything above that says data store | RocksDB, local |
-| `x:BlobStore` (S3, Azure, FS, SQL, FDB) | message bodies, attachments, files, samples, exports | the data store |
-| `x:SearchStore` (Elasticsearch, Meilisearch, SQL, FDB) | full text of mail, contacts, calendars; trace keywords | the data store |
+| `x:BlobStore` (S3, Azure, FS, SQL) | message bodies, attachments, files, samples, exports | the data store |
+| `x:SearchStore` (Elasticsearch, Meilisearch, SQL) | full text of mail, contacts, calendars; trace keywords | the data store |
 | `x:InMemoryStore` (Redis) | rate limits, greylist, OAuth codes, Sieve seen ids | the data store |
 | `x:TracingStore`, `x:MetricsStore` | traces, metrics | the data store |
-| `x:Coordinator` (Kafka, NATS, Zenoh, Redis) | cluster broadcasts (whether personal: not confirmed) | off |
+| `x:Coordinator` (NATS, Redis) | cluster broadcasts (whether personal: not confirmed) | off |
 | `x:Directory` (LDAP, SQL, OIDC) | login names, passwords to verify, address lookups | internal |
 | `x:AcmeProvider`, `x:DnsServer` | hostnames, a role address; no personal data found | Let's Encrypt if chosen; manual DNS |
 

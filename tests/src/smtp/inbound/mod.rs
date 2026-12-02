@@ -314,18 +314,9 @@ impl TestServer {
             Err(_) => None,
         }
     }
-    pub fn assert_no_reports(&mut self) {
-        match self.report_rx.try_recv() {
-            Err(TryRecvError::Empty) => (),
-            Ok(event) => panic!("Expected no reports but got {event:?}"),
-            Err(err) => panic!("Report error: {err:?}"),
-        }
-    }
 }
 
 pub trait TestQueueEvent {
-    fn assert_reload_settings(self);
-    fn assert_refresh(self);
     fn assert_done(self);
     fn assert_refresh_or_done(self);
     fn is_reload_settings(&self) -> bool;
@@ -346,24 +337,6 @@ impl TestQueueEvent for QueueEvent {
                     ..
                 }
         )
-    }
-
-    fn assert_refresh(self) {
-        match self {
-            QueueEvent::Refresh
-            | QueueEvent::WorkerDone {
-                status: QueueEventStatus::Deferred,
-                ..
-            } => (),
-            e => panic!("Unexpected event: {e:?}"),
-        }
-    }
-
-    fn assert_reload_settings(self) {
-        match self {
-            QueueEvent::ReloadSettings => (),
-            e => panic!("Unexpected event: {e:?}"),
-        }
     }
 
     fn assert_done(self) {

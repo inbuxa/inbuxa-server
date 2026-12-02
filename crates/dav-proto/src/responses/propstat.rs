@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::schema::{
@@ -50,11 +52,6 @@ impl PropStat {
             error: None,
             response_description: None,
         }
-    }
-
-    pub fn with_prop(mut self, prop: impl Into<DavPropertyValue>) -> Self {
-        self.prop.0.0.push(prop.into());
-        self
     }
 
     pub fn with_status(mut self, status: StatusCode) -> Self {

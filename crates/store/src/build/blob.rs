@@ -11,7 +11,7 @@ use registry::schema::{prelude::ObjectType, structs};
 
 impl BlobStore {
     pub async fn build(bp: &mut Bootstrap) -> Option<Self> {
-        let config = bp.setting_infallible::<structs::BlobStore>().await;
+        let config = bp.setting_unless_retired::<structs::BlobStore>().await?;
         let mut warnings = Vec::new();
         let result = BlobStore::open(config, &bp.data_store, &mut warnings).await;
         for warning in warnings {
@@ -38,12 +38,6 @@ impl BlobStore {
     ) -> Result<Self, String> {
         match config {
             structs::BlobStore::Default => Ok(BlobStore::Store(data_store.clone())),
-            #[cfg(feature = "foundation")]
-            structs::BlobStore::FoundationDb(foundation_db_store) => {
-                crate::backend::foundationdb::FdbStore::open(foundation_db_store)
-                    .await
-                    .map(BlobStore::Store)
-            }
             #[cfg(feature = "postgres")]
             structs::BlobStore::PostgreSql(postgre_sql_store) => {
                 crate::backend::postgres::PostgresStore::open(postgre_sql_store)
@@ -105,12 +99,6 @@ pub fn blob_store_location(config: &structs::BlobStore) -> String {
         structs::BlobStore::FileSystem(fs) => {
             format!("the directory {}, depth {}", fs.path, fs.depth.min(5))
         }
-        structs::BlobStore::FoundationDb(fdb) => format!(
-            "FoundationDB {}",
-            fdb.cluster_file
-                .as_deref()
-                .unwrap_or("(default cluster file)")
-        ),
         structs::BlobStore::PostgreSql(pg) => {
             format!("PostgreSQL {}:{}/{}", pg.host, pg.port, pg.database)
         }
@@ -133,7 +121,6 @@ pub fn blob_store_places(config: &structs::BlobStore) -> Vec<String> {
                     structs::BlobStoreBase::S3(s) => structs::BlobStore::S3(s),
                     structs::BlobStoreBase::Azure(s) => structs::BlobStore::Azure(s),
                     structs::BlobStoreBase::FileSystem(s) => structs::BlobStore::FileSystem(s),
-                    structs::BlobStoreBase::FoundationDb(s) => structs::BlobStore::FoundationDb(s),
                     structs::BlobStoreBase::PostgreSql(s) => structs::BlobStore::PostgreSql(s),
                     structs::BlobStoreBase::MySql(s) => structs::BlobStore::MySql(s),
                 })

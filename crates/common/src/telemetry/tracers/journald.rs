@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use ahash::AHashSet;
@@ -206,34 +208,6 @@ impl Subscriber {
             io::ErrorKind::NotFound,
             "journald does not exist in this environment",
         ))
-    }
-
-    /// Sets how [`tracing_core::Level`]s are mapped to [journald priorities](Priority).
-    ///
-    pub fn with_priority_mappings(mut self, mappings: PriorityMappings) -> Self {
-        self.priority_mappings = mappings;
-        self
-    }
-
-    /// Sets the syslog identifier for this logger.
-    ///
-    /// The syslog identifier comes from the classic syslog interface (`openlog()`
-    /// and `syslog()`) and tags log entries with a given identifier.
-    /// Systemd exposes it in the `SYSLOG_IDENTIFIER` journal field, and allows
-    /// filtering log messages by syslog identifier with `journalctl -t`.
-    /// Unlike the unit (`journalctl -u`) this field is not trusted, i.e. applications
-    /// can set it freely, and use it e.g. to further categorize log entries emitted under
-    /// the same systemd unit or in the same process.  It also allows to filter for log
-    /// entries of processes not started in their own unit.
-    ///
-    /// See [Journal Fields](https://www.freedesktop.org/software/systemd/man/systemd.journal-fields.html)
-    /// and [journalctl](https://www.freedesktop.org/software/systemd/man/journalctl.html)
-    /// for more information.
-    ///
-    /// Defaults to the file name of the executable of the current process, if any.
-    pub fn with_syslog_identifier(mut self, identifier: String) -> Self {
-        self.syslog_identifier = identifier;
-        self
     }
 
     /// Returns the syslog identifier in use.

@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::schema::{
@@ -73,11 +75,6 @@ impl MultiStatus {
         }
     }
 
-    pub fn with_response(mut self, response: Response) -> Self {
-        self.response.0.push(response);
-        self
-    }
-
     pub fn not_found(href: impl Into<String>) -> Self {
         let mut response = Self::new(Vec::with_capacity(1));
         response.response.0.push(
@@ -103,11 +100,6 @@ impl MultiStatus {
 
     pub fn set_namespace(&mut self, namespace: Namespace) {
         self.namespaces.set(namespace);
-    }
-
-    pub fn with_sync_token(mut self, sync_token: impl Into<String>) -> Self {
-        self.sync_token = Some(SyncToken(sync_token.into()));
-        self
     }
 
     pub fn set_sync_token(&mut self, sync_token: impl Into<String>) {

@@ -26,10 +26,5 @@ sha2 = "0.11"
 
 [dev-dependencies]
 
-[features]
-test_mode = []
-dev_mode = []
-enterprise = ["common/enterprise", "jmap/enterprise", "store/enterprise", "directory/enterprise", "trc/enterprise"]
-
 [lints]
 workspace = true

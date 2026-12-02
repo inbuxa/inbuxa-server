@@ -32,7 +32,7 @@ back while the server is stopped.
 - **SN-1.** A snapshot is an `inbuxa:StoreSnapshot` under `urn:inbuxa:jmap`.
   It needs RocksDB as the data store. With any other data store a create
   is refused, and the refusal says to use the database's own backup:
-  PostgreSQL's or MySQL's, or FoundationDB's.
+  PostgreSQL's or MySQL's.
   While a change of blob store is unresolved, a create is refused too:
   some blobs may still be only in the old store, which the snapshot
   leaves out (blob-store-change spec, BM-8).

@@ -544,14 +544,6 @@ impl<'x> ResolveVariable for RecipientDomain<'x> {
     }
 }
 
-#[inline(always)]
-pub fn instant_to_timestamp(now: Instant, time: Instant) -> u64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-        + time.checked_duration_since(now).map_or(0, |d| d.as_secs())
-}
-
 impl Recipient {
     pub fn new(address: impl AsRef<str>) -> Self {
         Recipient {

@@ -546,10 +546,6 @@ impl Token {
         matches!(self, Token::BracketOpen)
     }
 
-    pub fn is_bracket_close(&self) -> bool {
-        matches!(self, Token::BracketClose)
-    }
-
     pub fn is_dot(&self) -> bool {
         matches!(self, Token::Dot)
     }
@@ -627,14 +623,6 @@ impl<T: CommandParser> Request<T> {
         trc::ImapEvent::Error
             .ctx(trc::Key::Details, message)
             .ctx(trc::Key::Id, CompactString::from_string_buffer(self.tag))
-    }
-
-    pub fn into_parse_error(self, message: impl Into<trc::Value>) -> trc::Error {
-        trc::ImapEvent::Error
-            .ctx(trc::Key::Details, message)
-            .ctx(trc::Key::Id, CompactString::from_string_buffer(self.tag))
-            .ctx(trc::Key::Code, ResponseCode::Parse)
-            .ctx(trc::Key::Type, ResponseType::Bad)
     }
 }
 

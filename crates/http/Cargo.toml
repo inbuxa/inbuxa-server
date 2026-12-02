@@ -48,9 +48,7 @@ flate2 = "1.1"
 tokio = { version = "1.53", features = ["rt", "macros", "time", "test-util", "io-util"] }
 
 [features]
-test_mode = []
 dev_mode = []
-enterprise = ["scim/enterprise"]
 
 [lints]
 workspace = true

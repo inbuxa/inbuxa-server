@@ -52,7 +52,6 @@ x509-parser = "0.18"
 
 [features]
 test_mode = []
-enterprise = []
 
 [lints]
 workspace = true

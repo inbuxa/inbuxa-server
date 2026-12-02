@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{
@@ -754,28 +756,6 @@ impl RegistryQuery {
         self
     }
 
-    pub fn push_equal_pk(
-        &mut self,
-        property: Property,
-        value: impl Into<RegistryFilterValue>,
-        is_pk: bool,
-    ) {
-        self.filters
-            .push(RegistryFilter::equal(property, value, is_pk));
-    }
-
-    pub fn equal_opt(
-        mut self,
-        property: Property,
-        value: Option<impl Into<RegistryFilterValue>>,
-    ) -> Self {
-        if let Some(value) = value {
-            self.filters
-                .push(RegistryFilter::equal(property, value, false));
-        }
-        self
-    }
-
     pub fn greater_than(
         mut self,
         property: Property,
@@ -815,13 +795,6 @@ impl RegistryQuery {
 
     pub fn text(mut self, property: Property, value: impl Into<String>) -> Self {
         self.filters.push(RegistryFilter::text(property, value));
-        self
-    }
-
-    pub fn text_opt(mut self, property: Property, value: Option<impl Into<String>>) -> Self {
-        if let Some(value) = value {
-            self.filters.push(RegistryFilter::text(property, value));
-        }
         self
     }
 

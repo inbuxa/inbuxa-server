@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use std::time::Duration;
@@ -126,16 +128,6 @@ impl SmtpConnection {
         self.send_raw(&format!("BDAT {} LAST\r\n{}", chunk.len(), chunk))
             .await;
         self.read(num_responses, code).await
-    }
-
-    pub async fn rset(&mut self) -> Vec<String> {
-        self.send("RSET").await;
-        self.read(1, 2).await
-    }
-
-    pub async fn noop(&mut self) -> Vec<String> {
-        self.send("NOOP").await;
-        self.read(1, 2).await
     }
 
     pub async fn quit(&mut self) -> Vec<String> {
