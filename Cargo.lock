@@ -3224,10 +3224,7 @@ name = "hickory-net"
 version = "0.26.3"
 dependencies = [
  "async-trait",
- "aws-lc-rs",
- "bitflags 2.13.2",
  "bytes",
- "cfg-if",
  "data-encoding",
  "futures-channel",
  "futures-io",
@@ -3235,22 +3232,17 @@ dependencies = [
  "h2",
  "hickory-proto",
  "http 1.5.0",
- "idna",
- "ipnet",
  "jni",
  "lru-cache",
  "parking_lot",
  "rand 0.10.3",
  "rustls",
- "rustls-pki-types",
  "rustls-platform-verifier",
  "thiserror 2.0.21",
  "time",
- "tinyvec",
  "tokio",
  "tokio-rustls",
  "tracing",
- "url",
 ]
 
 [[package]]
@@ -3279,7 +3271,6 @@ dependencies = [
 name = "hickory-resolver"
 version = "0.26.3"
 dependencies = [
- "cfg-if",
  "futures-util",
  "hickory-net",
  "hickory-proto",
@@ -3297,7 +3288,6 @@ dependencies = [
  "system-configuration",
  "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
  "tracing",
 ]
 
