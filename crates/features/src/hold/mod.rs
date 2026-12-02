@@ -327,12 +327,6 @@ impl Hold {
         self.released.is_none()
     }
 
-    /// Whether an item dated `at` (seconds) falls in the hold's range. With
-    /// no range, everything does (LH-3).
-    pub fn covers_date(&self, at: u64) -> bool {
-        self.from.is_none_or(|from| at >= from) && self.to.is_none_or(|to| at <= to)
-    }
-
     /// Checks a new hold, and tidies its scope.
     pub fn check_new(&mut self) -> Result<(), Refusal> {
         self.scope.normalize();
@@ -740,14 +734,15 @@ mod tests {
 
     #[test]
     fn dates_in_range() {
-        let whole = hold(accounts(&[2]), None, None);
-        assert!(whole.covers_date(0) && whole.covers_date(u64::MAX));
-        let ranged = hold(accounts(&[2]), Some(100), Some(200));
-        assert!(ranged.covers_date(100) && ranged.covers_date(200));
-        assert!(!ranged.covers_date(99) && !ranged.covers_date(201));
+        let covers = |hold: Hold, at: u64| Keeping::new(None, &[hold]).covers(Some(at));
+        let whole = || hold(accounts(&[2]), None, None);
+        assert!(covers(whole(), 0) && covers(whole(), u64::MAX));
+        let ranged = || hold(accounts(&[2]), Some(100), Some(200));
+        assert!(covers(ranged(), 100) && covers(ranged(), 200));
+        assert!(!covers(ranged(), 99) && !covers(ranged(), 201));
         let open_ended = hold(accounts(&[2]), Some(100), None);
         assert!(
-            open_ended.covers_date(u64::MAX),
+            covers(open_ended, u64::MAX),
             "no `to` also catches mail still to come"
         );
     }

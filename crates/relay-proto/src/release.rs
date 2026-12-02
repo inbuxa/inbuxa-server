@@ -251,11 +251,6 @@ impl PartialOrd for Version {
     }
 }
 
-/// How `a` compares with `b`, if both are versions.
-pub fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
-    Some(Version::parse(a)?.cmp(&Version::parse(b)?))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,6 +363,11 @@ mod tests {
                 Err(ReleaseError::BadSignature)
             );
         }
+    }
+
+    /// How `a` compares with `b`, if both are versions.
+    fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
+        Some(Version::parse(a)?.cmp(&Version::parse(b)?))
     }
 
     #[test]

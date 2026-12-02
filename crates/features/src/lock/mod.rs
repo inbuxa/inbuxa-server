@@ -255,21 +255,6 @@ impl Lock {
     pub fn delegate(&self, account_id: u32) -> Option<&Delegate> {
         self.delegates.iter().find(|d| d.account_id == account_id)
     }
-
-    /// The grants a new container of this account gets: one per current
-    /// delegate (AL-7, containers made later).
-    pub fn grants_for_new(
-        &self,
-        collection: Collection,
-        is_trash: bool,
-        now: u64,
-    ) -> Vec<(u32, Bitmap<Acl>)> {
-        self.delegates
-            .iter()
-            .filter(|d| d.is_current(now))
-            .map(|d| (d.account_id, d.access.grants(collection, is_trash)))
-            .collect()
-    }
 }
 
 /// One container's ACL as a lock change leaves it (AL-7, AL-10).
@@ -846,9 +831,13 @@ mod tests {
             ],
             replaced: vec![],
         };
-        let grants = lock.grants_for_new(Collection::Mailbox, false, 300);
-        assert_eq!(grants.len(), 1);
-        assert_eq!(grants[0].0, 3);
+        let current: Vec<u32> = lock
+            .delegates
+            .iter()
+            .filter(|d| d.is_current(300))
+            .map(|d| d.account_id)
+            .collect();
+        assert_eq!(current, vec![3]);
         let json = serde_json::to_string(&lock).unwrap();
         assert_eq!(serde_json::from_str::<Lock>(&json).unwrap(), lock);
         assert!(json.contains("\"access\":\"full\""));

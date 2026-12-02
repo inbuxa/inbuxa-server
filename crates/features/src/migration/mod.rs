@@ -262,14 +262,6 @@ impl Migration {
             "parallel": self.parallel,
         })
     }
-
-    /// Adds a failure, keeping the newest [`MAX_FAILURES`].
-    pub fn add_failure(&mut self, failure: Failure) {
-        self.failures.retain(|f| f.email != failure.email);
-        self.failures.push(failure);
-        let over = self.failures.len().saturating_sub(MAX_FAILURES);
-        self.failures.drain(..over);
-    }
 }
 
 /// Why a migration's answers were refused, for the console.
@@ -586,25 +578,5 @@ mod tests {
         m.accounts = vec!["ann@example.org".into()];
         m.parallel = 0;
         assert_eq!(validate(&m).unwrap_err().property, "parallel");
-    }
-
-    #[test]
-    fn failures_keep_one_per_account_and_the_newest() {
-        let mut m = migration(SourceKind::Imap);
-        for n in 0..(MAX_FAILURES + 5) {
-            m.add_failure(Failure {
-                email: format!("u{n}@example.org"),
-                step: "import".into(),
-                detail: "no".into(),
-            });
-        }
-        m.add_failure(Failure {
-            email: format!("u{}@example.org", MAX_FAILURES + 4),
-            step: "export".into(),
-            detail: "again".into(),
-        });
-        assert_eq!(m.failures.len(), MAX_FAILURES);
-        assert_eq!(m.failures.last().unwrap().step, "export");
-        assert_eq!(m.failures[0].email, "u5@example.org");
     }
 }

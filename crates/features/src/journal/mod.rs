@@ -203,11 +203,6 @@ impl Journal {
 
     /// Whether this journal takes a message going `direction` with these
     /// people here on either side.
-    /// Whether only rules send this journal mail (JR-10).
-    pub fn rules_only(&self) -> bool {
-        !self.scope.everyone && self.scope.lists().iter().all(|list| list.is_empty())
-    }
-
     pub fn takes(&self, direction: Direction, members: &[Member]) -> bool {
         self.enabled
             && self.direction.includes(direction)
@@ -422,7 +417,6 @@ mod tests {
         // Nobody chosen: only rules send it mail
         let rules_only = journal(Scope::default());
         assert!(rules_only.validate().is_ok());
-        assert!(rules_only.rules_only());
         assert!(!rules_only.takes(Direction::Any, &[member(3, vec![7])]));
         let both = Scope {
             everyone: true,

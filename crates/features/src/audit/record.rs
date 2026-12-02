@@ -67,10 +67,6 @@ impl Actor {
             tenant_id: None,
         }
     }
-
-    pub fn is_system(&self) -> bool {
-        self.account_id.is_none()
-    }
 }
 
 /// How the actor signed in (AU-5).

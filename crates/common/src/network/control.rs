@@ -128,31 +128,6 @@ impl ListenerControl {
         running
     }
 
-    /// Stops every running listener whose protocol `is_legacy` accepts, except
-    /// those whose id is in `keep`. Returns what was stopped.
-    ///
-    /// The caller decides what counts as legacy, because the inbound SMTP
-    /// listener shares its protocol with submission and must never be stopped
-    /// (LP-3); `keep` is how it is spared.
-    pub fn stop_matching(
-        &self,
-        is_legacy: impl Fn(ServerProtocol, &[u16]) -> bool,
-        keep: &[String],
-    ) -> Vec<ListenerInfo> {
-        let ids: Vec<String> = {
-            let running = self.running.read();
-            running
-                .iter()
-                .filter(|(id, listener)| {
-                    !keep.contains(id) && is_legacy(listener.protocol, &listener.ports)
-                })
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
-
-        ids.iter().filter_map(|id| self.stop(id)).collect()
-    }
-
     /// Stops everything. This is whole-server shutdown, and replaces the single
     /// shared channel upstream fired.
     pub fn stop_all(&self) {
@@ -230,58 +205,6 @@ mod tests {
         assert!(!*rx.borrow());
         control.stop("imap");
         assert!(*rx.borrow(), "the accept loop must see true and break");
-    }
-
-    /// The legacy protocols stop; inbound SMTP and HTTPS do not (LP-1, LP-3).
-    #[test]
-    fn stop_matching_spares_inbound_and_http() {
-        let control = control();
-        let keep = vec!["smtp".to_string()];
-
-        let stopped = control.stop_matching(
-            |protocol, _ports| {
-                matches!(
-                    protocol,
-                    ServerProtocol::Imap
-                        | ServerProtocol::Pop3
-                        | ServerProtocol::ManageSieve
-                        | ServerProtocol::Smtp
-                )
-            },
-            &keep,
-        );
-
-        let mut stopped_ids: Vec<String> = stopped.into_iter().map(|l| l.id).collect();
-        stopped_ids.sort();
-        assert_eq!(stopped_ids, vec!["imap", "pop3", "sieve", "submission"]);
-
-        assert!(
-            control.is_running("smtp"),
-            "port 25 must never close (LP-3)"
-        );
-        assert!(control.is_running("https"), "JMAP must keep working");
-    }
-
-    /// Without `closeSubmission`, submission stays open and only the mail-app
-    /// protocols close (LP-1).
-    #[test]
-    fn stop_matching_can_leave_submission_open() {
-        let control = control();
-        let keep = vec!["smtp".to_string(), "submission".to_string()];
-
-        let stopped = control.stop_matching(
-            |protocol, _ports| {
-                matches!(
-                    protocol,
-                    ServerProtocol::Imap | ServerProtocol::Pop3 | ServerProtocol::ManageSieve
-                )
-            },
-            &keep,
-        );
-
-        assert_eq!(stopped.len(), 3);
-        assert!(control.is_running("submission"));
-        assert!(control.is_running("smtp"));
     }
 
     /// Whole-server shutdown still stops everything.

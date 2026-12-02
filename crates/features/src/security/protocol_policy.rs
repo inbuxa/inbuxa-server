@@ -313,12 +313,6 @@ impl ProtocolPolicy {
         overruled
     }
 
-    /// Whether creating a listener of this protocol is refused right now
-    /// (LP-4), so a closed port cannot be quietly reopened.
-    pub fn refuses_new_listener(&self, protocol: &str, ports: &[u16]) -> bool {
-        self.closes(protocol, ports)
-    }
-
     /// What's wrong with these values, naming the property.
     pub fn check(&self) -> Result<(), (&'static str, String)> {
         if self.saved_listeners.len() > 1024 {
@@ -528,9 +522,9 @@ mod tests {
     #[test]
     fn new_legacy_listeners_are_refused() {
         let policy = disabled();
-        assert!(policy.refuses_new_listener("imap", &[143]));
-        assert!(!policy.refuses_new_listener("smtp", &[25]));
-        assert!(!ProtocolPolicy::default().refuses_new_listener("imap", &[143]));
+        assert!(policy.closes("imap", &[143]));
+        assert!(!policy.closes("smtp", &[25]));
+        assert!(!ProtocolPolicy::default().closes("imap", &[143]));
     }
 
     /// A saved listener keeps its whole registry object, so LP-5 can put back
