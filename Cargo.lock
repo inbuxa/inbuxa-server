@@ -1950,7 +1950,6 @@ dependencies = [
  "common",
  "compact_str",
  "dav-proto",
- "directory",
  "email",
  "groupware",
  "hashify",
@@ -1970,7 +1969,6 @@ name = "dav-proto"
 version = "27.1.0-rc.52"
 dependencies = [
  "calcard",
- "chrono",
  "compact_str",
  "hashify",
  "hyper",
@@ -3389,7 +3387,6 @@ dependencies = [
  "scim-proto",
  "serde",
  "serde_json",
- "services",
  "sha2 0.11.1",
  "smtp",
  "store",
@@ -3964,7 +3961,6 @@ dependencies = [
 name = "imap_proto"
 version = "27.1.0-rc.52"
 dependencies = [
- "ahash",
  "base64 0.23.1",
  "chrono",
  "compact_str",
@@ -3983,10 +3979,7 @@ dependencies = [
  "coordinator",
  "dav",
  "directory",
- "email",
- "groupware",
  "http 27.1.0-rc.52",
- "http_proto",
  "imap",
  "jmap",
  "libc",
@@ -3995,12 +3988,10 @@ dependencies = [
  "pop3",
  "registry",
  "rustls",
- "scim",
  "serde_json",
  "services",
  "smtp",
  "smtp-proto",
- "spam-filter",
  "store",
  "tikv-jemallocator",
  "tokio",
@@ -4880,7 +4871,6 @@ dependencies = [
  "compact_str",
  "directory",
  "email",
- "imap",
  "imap_proto",
  "jmap_proto",
  "mail-parser",
@@ -6052,7 +6042,6 @@ dependencies = [
  "common",
  "directory",
  "email",
- "imap",
  "mail-parser",
  "registry",
  "store",
@@ -7427,7 +7416,6 @@ dependencies = [
  "ahash",
  "base64 0.23.1",
  "common",
- "directory",
  "hmac 0.13.0",
  "http_proto",
  "hyper",
@@ -7441,7 +7429,6 @@ dependencies = [
  "store",
  "trc",
  "types",
- "utils",
  "xxhash-rust",
 ]
 
@@ -7783,7 +7770,6 @@ version = "27.1.0-rc.52"
 dependencies = [
  "aes-gcm 0.11.1",
  "aho-corasick",
- "base64 0.23.1",
  "calcard",
  "common",
  "dns-update",
@@ -8268,7 +8254,6 @@ dependencies = [
  "flate2",
  "futures",
  "gethostname",
- "lru-cache",
  "lz4_flex",
  "mysql_async",
  "nlp",

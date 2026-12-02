@@ -21,6 +21,7 @@ ahash = { version = "0.8" }
 indexmap = "2.14.1"
 chrono = "0.4.45"
 icu_locale_core = "2"
+# icu_provider: no code names it; "sync" makes TextFormatter Send, which services' iMIP task needs.
 icu_provider = { version = "2", features = ["sync"] }
 icu_plurals = "2"
 serde = { version = "1.0", features = ["derive"]}

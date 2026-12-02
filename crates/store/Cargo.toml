@@ -12,6 +12,7 @@ registry = { path = "../registry" }
 rocksdb = { version = "0.25", optional = true, features = ["multi-threaded-cf"] }
 rusqlite = { version = "0.40", features = ["bundled"], optional = true }
 rust-s3 = { version = "0.38", default-features = false, features = ["tokio-rustls-tls"], optional = true }
+# reqwest_s3: no code names it; it gives rust-s3's reqwest 0.12 the native root certificates.
 reqwest_s3 = { package = "reqwest", version = "0.12", default-features = false, features = ["rustls-tls-native-roots"], optional = true }
 azure_core = { version = "0.21.0", optional = true }
 azure_storage = { version = "0.21.0", default-features = false, features = ["enable_reqwest_rustls", "hmac_rust"], optional = true }
@@ -27,7 +28,6 @@ serde = { version = "1.0", features = ["derive"]}
 ahash = { version = "0.8.12", features = ["serde"] }
 xxhash-rust = { version = "0.8.18", features = ["xxh3"] }
 parking_lot = "0.12"
-lru-cache = { version = "0.1.2", optional = true }
 num_cpus = { version = "1.17", optional = true }
 blake3 = "1.8"
 lz4_flex = { version = "0.14", features = ["alloc"], default-features = false }
@@ -57,7 +57,7 @@ tokio = { version = "1.53", features = ["full"] }
 [features]
 # Data Stores
 rocks = ["rocksdb", "rayon", "num_cpus"]
-sqlite = ["rusqlite", "rayon", "r2d2", "num_cpus", "lru-cache"]
+sqlite = ["rusqlite", "rayon", "r2d2", "num_cpus"]
 postgres = ["tokio-postgres", "deadpool", "deadpool-postgres", "tokio-rustls", "rustls", "aws-lc-rs", "rustls-pki-types", "x509-parser", "futures", "bytes"]
 mysql = ["mysql_async", "futures"]
 
