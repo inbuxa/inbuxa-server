@@ -79,7 +79,9 @@ quick_cache = "0.7"
 rasn = "0.28"
 rasn-pkix = "0.28"
 sequoia-openpgp = { version = "2.4", default-features = false, features = ["crypto-rust", "allow-experimental-crypto", "allow-variable-time-crypto"] }
-zxcvbn = "3.1.1"
+# Default features only add derive_builder builders, which no code uses; they
+# brought in a third copy of darling.
+zxcvbn = { version = "3.1.1", default-features = false }
 pkcs8 = { version = "0.10.2", features = ["alloc", "std"] }
 quick-xml = "0.41"
 
