@@ -103,6 +103,17 @@ if ! cargo test -p coordinator --features nats --locked --lib -- ${UNIT_TEST_ARG
 fi
 ran=$((ran + 1))
 
+# fuzz/ and tools/sieve-playground are their own workspaces with their own
+# Cargo.lock, which nothing above reads. A manifest change in a crate they
+# use leaves their lockfile stale; `cargo update -w` there fixes it.
+for ws in fuzz tools/sieve-playground; do
+    echo "==> $ws/Cargo.lock"
+    if ! (cd "$root/$ws" && cargo metadata --locked --format-version 1 > /dev/null); then
+        echo "$ws/Cargo.lock is out of date: run \`cargo update -w\` in $ws" >&2
+        failed+=("$ws/Cargo.lock")
+    fi
+done
+
 echo
 echo "ran $ran test binaries"
 if [ ${#failed[@]} -gt 0 ]; then
