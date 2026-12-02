@@ -87,7 +87,6 @@ pub mod tenant_lock; // inbuxa: MT-17, inbuxa-admin#257
 
 pub use psl;
 
-pub static VERSION_PRIVATE: &str = env!("CARGO_PKG_VERSION");
 pub static VERSION_PUBLIC: &str = "1.0.0";
 
 pub static USER_AGENT: &str = concat!(types::brand!(), "/1.0.0");
@@ -357,8 +356,6 @@ pub struct TlsConnectors {
     pub pki_verify: TlsConnector,
     pub dummy_verify: TlsConnector,
 }
-
-pub struct NameWrapper(pub String);
 
 #[derive(Debug, Clone)]
 pub struct DavResources {

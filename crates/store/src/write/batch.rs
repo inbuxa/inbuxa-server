@@ -620,27 +620,7 @@ impl CommitPointIterator {
     }
 }
 
-impl Batch<'_> {
-    pub fn is_atomic(&self) -> bool {
-        !self.ops.iter().any(|op| {
-            matches!(
-                op,
-                Operation::AssertValue { .. }
-                    | Operation::Value {
-                        op: ValueOp::AddAndGet(_) | ValueOp::AddAndGetExpiring(..),
-                        ..
-                    }
-            )
-        })
-    }
-
-    pub fn first_account_id(&self) -> Option<u32> {
-        self.ops.iter().find_map(|op| match op {
-            Operation::AccountId { account_id } => Some(*account_id),
-            _ => None,
-        })
-    }
-}
+impl Batch<'_> {}
 
 impl Default for BatchBuilder {
     fn default() -> Self {

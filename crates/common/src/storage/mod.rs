@@ -74,11 +74,6 @@ impl Server {
     }
 
     #[inline(always)]
-    pub fn get_directory(&self, id: &u32) -> Option<&Arc<Directory>> {
-        self.core.storage.directories.get(id)
-    }
-
-    #[inline(always)]
     pub fn get_default_directory(&self) -> Option<&Arc<Directory>> {
         self.core.storage.directory.as_ref()
     }

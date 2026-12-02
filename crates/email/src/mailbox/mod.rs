@@ -67,16 +67,6 @@ impl Mailbox {
         self
     }
 
-    pub fn with_sort_order(mut self, sort_order: u32) -> Self {
-        self.sort_order = Some(sort_order);
-        self
-    }
-
-    pub fn with_subscriber(mut self, subscriber: u32) -> Self {
-        self.subscribers.push(subscriber);
-        self
-    }
-
     pub fn add_subscriber(&mut self, subscriber: u32) -> bool {
         if !self.subscribers.contains(&subscriber) {
             self.subscribers.push(subscriber);

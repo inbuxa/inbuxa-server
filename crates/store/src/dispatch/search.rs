@@ -409,10 +409,6 @@ impl SearchStore {
         }
     }
 
-    pub fn is_elasticsearch(&self) -> bool {
-        matches!(self, SearchStore::ElasticSearch(_))
-    }
-
     pub fn is_meilisearch(&self) -> bool {
         matches!(self, SearchStore::MeiliSearch(_))
     }

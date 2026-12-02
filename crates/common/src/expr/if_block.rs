@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use super::{
@@ -9,8 +11,7 @@ use super::{
     parser::ExpressionParser,
     tokenizer::{TokenMap, Tokenizer},
 };
-use crate::expr::{Constant, Expression};
-use compact_str::CompactString;
+use crate::expr::Expression;
 use registry::{
     schema::{
         prelude::{ExpressionContext, Property},
@@ -35,28 +36,6 @@ pub struct IfBlock {
 }
 
 impl IfBlock {
-    pub fn new_default(id: ObjectId, expr_ctx: ExpressionContext<'_>) -> Self {
-        let token_map = TokenMap::default();
-
-        if let Some(default) = expr_ctx.default {
-            Self {
-                id,
-                property: expr_ctx.property,
-                if_then: default
-                    .match_
-                    .into_iter()
-                    .map(|match_| IfThen {
-                        expr: Expression::parse(&token_map, &match_.if_),
-                        then: Expression::parse(&token_map, &match_.then),
-                    })
-                    .collect(),
-                default: Expression::parse(&token_map, &default.else_),
-            }
-        } else {
-            Self::empty(id, expr_ctx.property)
-        }
-    }
-
     pub fn empty(id: ObjectId, property: Property) -> Self {
         Self {
             id,
@@ -212,39 +191,10 @@ impl BootstrapExprExt for Bootstrap {
 }
 
 impl IfBlock {
-    pub fn into_default(self, id: ObjectId, property: Property) -> IfBlock {
-        IfBlock {
-            id,
-            property,
-            if_then: Default::default(),
-            default: self.default,
-        }
-    }
-
     pub fn all_items(&self) -> impl Iterator<Item = &ExpressionItem> {
         self.if_then
             .iter()
             .flat_map(|if_then| if_then.expr.items().iter().chain(if_then.then.items()))
             .chain(self.default.items())
-    }
-
-    pub fn default_string(&self) -> Option<&str> {
-        for expr_item in &self.default.items {
-            if let ExpressionItem::Constant(Constant::String(value)) = expr_item {
-                return Some(value.as_str());
-            }
-        }
-
-        None
-    }
-
-    pub fn into_default_string(self) -> Option<CompactString> {
-        for expr_item in self.default.items {
-            if let ExpressionItem::Constant(Constant::String(value)) = expr_item {
-                return Some(value);
-            }
-        }
-
-        None
     }
 }

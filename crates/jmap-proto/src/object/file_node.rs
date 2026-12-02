@@ -63,19 +63,6 @@ pub enum FileNodeNodeType {
     Symlink,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum FileNodeRole {
-    Root,
-    Home,
-    Temp,
-    Trash,
-    Documents,
-    Downloads,
-    Music,
-    Pictures,
-    Videos,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FileNodeValue {
     Id(Id),
@@ -166,50 +153,6 @@ impl FromStr for FileNodeNodeType {
 }
 
 impl Display for FileNodeNodeType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FileNodeRole {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            FileNodeRole::Root => "root",
-            FileNodeRole::Home => "home",
-            FileNodeRole::Temp => "temp",
-            FileNodeRole::Trash => "trash",
-            FileNodeRole::Documents => "documents",
-            FileNodeRole::Downloads => "downloads",
-            FileNodeRole::Music => "music",
-            FileNodeRole::Pictures => "pictures",
-            FileNodeRole::Videos => "videos",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            b"root" => FileNodeRole::Root,
-            b"home" => FileNodeRole::Home,
-            b"temp" => FileNodeRole::Temp,
-            b"trash" => FileNodeRole::Trash,
-            b"documents" => FileNodeRole::Documents,
-            b"downloads" => FileNodeRole::Downloads,
-            b"music" => FileNodeRole::Music,
-            b"pictures" => FileNodeRole::Pictures,
-            b"videos" => FileNodeRole::Videos,
-        )
-    }
-}
-
-impl FromStr for FileNodeRole {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        FileNodeRole::parse(s).ok_or(())
-    }
-}
-
-impl Display for FileNodeRole {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }

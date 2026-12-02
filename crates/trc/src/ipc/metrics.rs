@@ -391,23 +391,6 @@ impl Collector {
     pub fn update_event_counter(event_type: EventType, value: u32) {
         EVENT_COUNTERS.add(event_type.into(), value);
     }
-
-    pub fn update_histogram(metric_type: MetricType, value: u64) {
-        match metric_type {
-            MetricType::MessageIngestTime => MESSAGE_INGESTION_TIME.observe(value),
-            MetricType::MessageIngestIndexTime => MESSAGE_INDEX_TIME.observe(value),
-            MetricType::DeliveryTotalTime => MESSAGE_DELIVERY_TIME.observe(value),
-            MetricType::DeliveryAttemptTime => {
-                CONNECTION_METRICS[CONN_SMTP_OUT].elapsed.observe(value)
-            }
-            MetricType::DnsLookupTime => DNS_LOOKUP_TIME.observe(value),
-            MetricType::StoreDataReadTime => STORE_DATA_READ_TIME.observe(value),
-            MetricType::StoreDataWriteTime => STORE_DATA_WRITE_TIME.observe(value),
-            MetricType::StoreBlobReadTime => STORE_BLOB_READ_TIME.observe(value),
-            MetricType::StoreBlobWriteTime => STORE_BLOB_WRITE_TIME.observe(value),
-            _ => {}
-        }
-    }
 }
 
 impl EventCounter {

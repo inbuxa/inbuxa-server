@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use super::type_state::DataType;
@@ -353,26 +355,6 @@ impl Collection {
             Collection::ContactCard => "contactCard",
             Collection::FileNode => "fileNode",
             Collection::CalendarEventNotification => "calendarEventNotification",
-            Collection::None => "",
-        }
-    }
-
-    pub fn as_config_case(&self) -> &'static str {
-        match self {
-            Collection::PushSubscription => "push-subscription",
-            Collection::Email => "email",
-            Collection::Mailbox => "mailbox",
-            Collection::Thread => "thread",
-            Collection::Identity => "identity",
-            Collection::EmailSubmission => "email-submission",
-            Collection::SieveScript => "sieve-script",
-            Collection::Principal => "principal",
-            Collection::Calendar => "calendar",
-            Collection::CalendarEvent => "calendar-event",
-            Collection::AddressBook => "address-book",
-            Collection::ContactCard => "contact-card",
-            Collection::FileNode => "file-node",
-            Collection::CalendarEventNotification => "calendar-event-notification",
             Collection::None => "",
         }
     }

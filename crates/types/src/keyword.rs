@@ -236,41 +236,6 @@ impl Keyword {
         }
     }
 
-    pub fn into_id(self) -> Result<u32, Box<str>> {
-        match self {
-            Keyword::Seen => Ok(SEEN as u32),
-            Keyword::Draft => Ok(DRAFT as u32),
-            Keyword::Flagged => Ok(FLAGGED as u32),
-            Keyword::Answered => Ok(ANSWERED as u32),
-            Keyword::Recent => Ok(RECENT as u32),
-            Keyword::Important => Ok(IMPORTANT as u32),
-            Keyword::Phishing => Ok(PHISHING as u32),
-            Keyword::Junk => Ok(JUNK as u32),
-            Keyword::NotJunk => Ok(NOTJUNK as u32),
-            Keyword::Deleted => Ok(DELETED as u32),
-            Keyword::Forwarded => Ok(FORWARDED as u32),
-            Keyword::MdnSent => Ok(MDN_SENT as u32),
-            Keyword::Autosent => Ok(AUTOSENT as u32),
-            Keyword::CanUnsubscribe => Ok(CANUNSUBSCRIBE as u32),
-            Keyword::Followed => Ok(FOLLOWED as u32),
-            Keyword::HasAttachment => Ok(HASATTACHMENT as u32),
-            Keyword::HasMemo => Ok(HASMEMO as u32),
-            Keyword::HasNoAttachment => Ok(HASNOATTACHMENT as u32),
-            Keyword::Imported => Ok(IMPORTED as u32),
-            Keyword::IsTrusted => Ok(ISTRUSTED as u32),
-            Keyword::MailFlagBit0 => Ok(MAILFLAGBIT0 as u32),
-            Keyword::MailFlagBit1 => Ok(MAILFLAGBIT1 as u32),
-            Keyword::MailFlagBit2 => Ok(MAILFLAGBIT2 as u32),
-            Keyword::MaskedEmail => Ok(MASKEDEMAIL as u32),
-            Keyword::Memo => Ok(MEMO as u32),
-            Keyword::Muted => Ok(MUTED as u32),
-            Keyword::New => Ok(NEW as u32),
-            Keyword::Notify => Ok(NOTIFY as u32),
-            Keyword::Unsubscribed => Ok(UNSUBSCRIBED as u32),
-            Keyword::Other(string) => Err(string),
-        }
-    }
-
     pub fn try_from_id(id: usize) -> Result<Self, usize> {
         match id {
             SEEN => Ok(Keyword::Seen),

@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use std::{borrow::Cow, ops::Range};
@@ -107,19 +109,6 @@ impl<'x> SliceRange<'x> {
             SliceRange::Single(bytes) => bytes.len(),
             SliceRange::Split(first, last) => first.len() + last.len(),
             SliceRange::None => 0,
-        }
-    }
-
-    pub fn try_into_bytes(self) -> Option<Cow<'x, [u8]>> {
-        match self {
-            SliceRange::Single(bytes) => Some(Cow::Borrowed(bytes)),
-            SliceRange::Split(first, last) => {
-                let mut vec = vec![0u8; first.len() + last.len()];
-                vec[..first.len()].copy_from_slice(first);
-                vec[first.len()..].copy_from_slice(last);
-                Some(Cow::Owned(vec))
-            }
-            SliceRange::None => None,
         }
     }
 

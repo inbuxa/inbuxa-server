@@ -51,10 +51,6 @@ impl ConcurrencyLimiter {
         }
     }
 
-    pub fn check_is_allowed(&self) -> bool {
-        self.0.concurrent.load(Ordering::Relaxed) < self.0.max_concurrent
-    }
-
     pub fn is_active(&self) -> bool {
         self.0.concurrent.load(Ordering::Relaxed) > 0
     }

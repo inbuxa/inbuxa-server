@@ -50,5 +50,3 @@ fn build_greeting(offer_tls: bool, allow_auth: bool, allow_bearer: bool) -> Vec<
         })
         .into_bytes()
 }
-
-pub struct ImapError;

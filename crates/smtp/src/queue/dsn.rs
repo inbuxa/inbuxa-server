@@ -594,10 +594,6 @@ impl<T, E> Status<T, E> {
         }
     }
 
-    pub fn is_permanent(&self) -> bool {
-        matches!(self, Status::PermanentFailure(_))
-    }
-
     fn write_dsn_action(&self, dsn: &mut String) {
         dsn.push_str("Action: ");
         dsn.push_str(match self {

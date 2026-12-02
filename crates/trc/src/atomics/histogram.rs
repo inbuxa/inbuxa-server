@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -94,10 +96,6 @@ impl<const N: usize> AtomicHistogram<N> {
             vec.push(bucket.load(Ordering::Relaxed) as u64);
         }
         vec
-    }
-
-    pub fn buckets_len(&self) -> usize {
-        N
     }
 
     pub fn upper_bounds_iter(&self) -> impl IntoIterator<Item = u64> + '_ {

@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{ByteRange, Condition, Depth, If, RequestHeaders, ResourceState, Return, Timeout};
@@ -141,14 +143,6 @@ impl<'x> RequestHeaders<'x> {
         );
 
         false
-    }
-
-    pub fn has_if(&self) -> bool {
-        !self.if_.is_empty()
-    }
-
-    pub fn eval_if_resources(&self) -> impl Iterator<Item = &str> {
-        self.if_.iter().filter_map(|if_| if_.resource)
     }
 
     pub fn eval_if<T>(&self, resources: &[ResourceState<T>]) -> bool

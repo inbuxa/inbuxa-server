@@ -15,7 +15,6 @@ pub mod dead_property;
 pub mod field;
 pub mod id;
 pub mod keyword;
-pub mod semver;
 pub mod special_use;
 pub mod type_state;
 

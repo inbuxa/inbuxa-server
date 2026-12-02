@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use types::id::Id;
@@ -84,11 +86,6 @@ impl UserAccount {
         })
     }
 
-    pub fn into_password(self) -> Option<String> {
-        self.into_password_credential()
-            .map(|credential| credential.secret)
-    }
-
     pub fn next_credential_id(&self) -> u64 {
         self.credentials
             .0
@@ -123,14 +120,6 @@ impl Credential {
             Credential::ApiKey(credential_properties) => {
                 credential_properties.credential_id = credential_id
             }
-        }
-    }
-
-    pub fn into_secondary_credential(self) -> Option<SecondaryCredential> {
-        match self {
-            Credential::AppPassword(credential_properties) => Some(credential_properties),
-            Credential::ApiKey(credential_properties) => Some(credential_properties),
-            Credential::Password(_) => None,
         }
     }
 

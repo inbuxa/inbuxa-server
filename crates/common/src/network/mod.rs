@@ -333,23 +333,6 @@ pub fn ip_ban_scope(ip: IpAddr) -> IpAddrOrMask {
     }
 }
 
-pub fn ip_to_bytes_prefix(prefix: u8, ip: &IpAddr) -> Vec<u8> {
-    match ip {
-        IpAddr::V4(ip) => {
-            let mut buf = Vec::with_capacity(5);
-            buf.push(prefix);
-            buf.extend_from_slice(&ip.octets());
-            buf
-        }
-        IpAddr::V6(ip) => {
-            let mut buf = Vec::with_capacity(17);
-            buf.push(prefix);
-            buf.extend_from_slice(&ip.octets());
-            buf
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::is_global_ip;

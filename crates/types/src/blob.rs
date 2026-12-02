@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use jmap_tools::{Element, Property, Value};
@@ -118,11 +120,6 @@ impl BlobId {
             }
             .into(),
         }
-    }
-
-    pub fn with_section_size(mut self, size: usize) -> Self {
-        self.section.get_or_insert_with(Default::default).size = size;
-        self
     }
 
     #[inline]

@@ -79,23 +79,6 @@ pub enum PkceCodeChallenge {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct DeviceAuthGet {
-    code: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct DeviceAuthPost {
-    code: Option<String>,
-    email: Option<String>,
-    password: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct DeviceAuthRequest {
-    client_id: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
 pub struct DeviceAuthResponse {
     pub device_code: String,
     pub user_code: String,
@@ -103,32 +86,6 @@ pub struct DeviceAuthResponse {
     pub verification_uri_complete: String,
     pub expires_in: u64,
     pub interval: u64,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct CodeAuthRequest {
-    response_type: String,
-    client_id: String,
-    redirect_uri: String,
-    scope: Option<String>,
-    state: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct CodeAuthForm {
-    code: String,
-    email: Option<String>,
-    password: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct TokenRequest {
-    pub grant_type: String,
-    pub code: Option<String>,
-    pub device_code: Option<String>,
-    pub client_id: Option<String>,
-    pub refresh_token: Option<String>,
-    pub redirect_uri: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]

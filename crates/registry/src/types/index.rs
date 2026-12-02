@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{
@@ -28,12 +30,6 @@ pub enum IndexKey<'x> {
         object_id: ObjectId,
         type_filter: IndexValue<'x>,
     },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ObjectFilter<'x> {
-    pub property: Property,
-    pub value: IndexValue<'x>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]

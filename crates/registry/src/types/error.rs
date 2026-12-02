@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{
@@ -70,16 +72,8 @@ impl ValidationError {
         Self::MinLength { property, required }
     }
 
-    pub fn max_items(property: Property, required: usize) -> Self {
-        Self::MaxLength { property, required }
-    }
-
     pub fn max_length(property: Property, required: usize) -> Self {
         Self::MaxLength { property, required }
-    }
-
-    pub fn min_length(property: Property, required: usize) -> Self {
-        Self::MinLength { property, required }
     }
 
     pub fn max_value(property: Property, required: i64) -> Self {
@@ -96,14 +90,6 @@ impl Warning {
         Self {
             object_id,
             property: None,
-            message: message.to_string(),
-        }
-    }
-
-    pub fn for_property(object_id: ObjectId, property: Property, message: impl Display) -> Self {
-        Self {
-            object_id,
-            property: Some(property),
             message: message.to_string(),
         }
     }

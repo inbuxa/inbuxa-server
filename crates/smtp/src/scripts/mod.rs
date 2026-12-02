@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use std::borrow::Cow;
@@ -115,11 +117,6 @@ impl<'x> ScriptParameters<'x> {
 
     pub fn set_envelope(mut self, envelope: Envelope, value: impl Into<Variable>) -> Self {
         self.envelope.push((envelope, value.into()));
-        self
-    }
-
-    pub fn with_access_token(mut self, access_token: &'x AccessToken) -> Self {
-        self.access_token = Some(access_token);
         self
     }
 

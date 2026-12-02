@@ -279,20 +279,9 @@ impl PermissionsGroup {
         self.disabled.union(&other.disabled);
     }
 
-    pub fn restrict(&mut self, other: &PermissionsGroup) {
-        self.enabled.intersection(&other.enabled);
-        self.disabled.union(&other.disabled);
-    }
-
     pub fn finalize(mut self) -> Permissions {
         self.enabled.difference(&self.disabled);
         self.enabled
-    }
-
-    pub fn finalize_as_ref(&self) -> Permissions {
-        let mut enabled = self.enabled.clone();
-        enabled.difference(&self.disabled);
-        enabled
     }
 
     pub fn user() -> Self {

@@ -11,12 +11,9 @@ use crate::{
     auth::{DOMAIN_FLAG_RELAY, DOMAIN_FLAG_SUB_ADDRESSING, EmailAddressRef, EmailCache},
     config::{
         mailstore::spamfilter::SpamClassifier,
-        smtp::{
-            auth::DkimSigners,
-            queue::{
-                ConnectionStrategy, DEFAULT_QUEUE_NAME, MxConfig, QueueExpiry, QueueName,
-                QueueStrategy, RequireOptional, RoutingStrategy, TlsStrategy, VirtualQueue,
-            },
+        smtp::queue::{
+            ConnectionStrategy, DEFAULT_QUEUE_NAME, MxConfig, QueueExpiry, QueueName,
+            QueueStrategy, RequireOptional, RoutingStrategy, TlsStrategy, VirtualQueue,
         },
     },
     expr::{Variable, functions::ResolveVariable},
@@ -280,24 +277,6 @@ impl Server {
         }
 
         Ok(expanded.into())
-    }
-
-    pub async fn get_dkim_signers(
-        &self,
-        domain: &str,
-        session_id: u64,
-    ) -> trc::Result<Option<Arc<DkimSigners>>> {
-        if let Some(signers) = self.dkim_signers(domain).await? {
-            Ok(Some(signers))
-        } else {
-            trc::event!(
-                Dkim(trc::DkimEvent::SignerNotFound),
-                Id = domain.to_string(),
-                SpanId = session_id,
-            );
-
-            Ok(None)
-        }
     }
 
     pub fn get_trusted_sieve_script(&self, name: &str, session_id: u64) -> Option<&Arc<Sieve>> {

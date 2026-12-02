@@ -35,7 +35,6 @@ pub mod scaleout;
 pub mod query_timeout;
 
 pub const MAX_TOKEN_LENGTH: usize = (u8::MAX >> 1) as usize;
-pub const MAX_TOKEN_MASK: usize = MAX_TOKEN_LENGTH - 1;
 
 #[allow(dead_code)]
 fn deserialize_i64_le(key: &[u8], bytes: &[u8]) -> trc::Result<i64> {

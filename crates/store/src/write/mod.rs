@@ -7,11 +7,9 @@
  */
 
 use self::assert::AssertValue;
-use crate::backend::MAX_TOKEN_LENGTH;
 use log::ChangeLogBuilder;
-use nlp::tokenizers::word::WordTokenizer;
 use rkyv::util::AlignedVec;
-use std::{collections::HashSet, hash::Hash, time::SystemTime};
+use std::{hash::Hash, time::SystemTime};
 use types::{
     blob_hash::BlobHash,
     collection::{Collection, SyncCollection, VanishedCollection},
@@ -349,11 +347,8 @@ pub enum MergeResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Param {
-    I64(i64),
     U64(u64),
-    String(String),
     Bytes(Vec<u8>),
-    Bool(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -392,25 +387,6 @@ pub enum BlobLink {
 pub struct AnyKey<T: AsRef<[u8]>> {
     pub subspace: u8,
     pub key: T,
-}
-
-pub trait TokenizeText {
-    fn tokenize_into(&self, tokens: &mut HashSet<String>);
-    fn to_tokens(&self) -> HashSet<String>;
-}
-
-impl TokenizeText for &str {
-    fn tokenize_into(&self, tokens: &mut HashSet<String>) {
-        for token in WordTokenizer::new(self, MAX_TOKEN_LENGTH) {
-            tokens.insert(token.word.into_owned());
-        }
-    }
-
-    fn to_tokens(&self) -> HashSet<String> {
-        let mut tokens = HashSet::new();
-        self.tokenize_into(&mut tokens);
-        tokens
-    }
 }
 
 pub trait IntoOperations {
@@ -624,41 +600,14 @@ impl Params {
         Self(Vec::new())
     }
 
-    pub fn with_i64(mut self, value: i64) -> Self {
-        self.0.push(Param::I64(value));
-        self
-    }
-
     pub fn with_u64(mut self, value: u64) -> Self {
         self.0.push(Param::U64(value));
-        self
-    }
-
-    pub fn with_string(mut self, value: String) -> Self {
-        self.0.push(Param::String(value));
-        self
-    }
-
-    pub fn with_str(mut self, value: &str) -> Self {
-        self.0.push(Param::String(value.to_string()));
         self
     }
 
     pub fn with_bytes(mut self, value: Vec<u8>) -> Self {
         self.0.push(Param::Bytes(value));
         self
-    }
-
-    pub fn with_bool(mut self, value: bool) -> Self {
-        self.0.push(Param::Bool(value));
-        self
-    }
-
-    pub fn i64(&self, idx: usize) -> i64 {
-        match &self.0[idx] {
-            Param::I64(v) => *v,
-            _ => panic!("Param at index {} is not an i64", idx),
-        }
     }
 
     pub fn u64(&self, idx: usize) -> u64 {
@@ -668,24 +617,10 @@ impl Params {
         }
     }
 
-    pub fn string(&self, idx: usize) -> &str {
-        match &self.0[idx] {
-            Param::String(v) => v.as_str(),
-            _ => panic!("Param at index {} is not a String", idx),
-        }
-    }
-
     pub fn bytes(&self, idx: usize) -> &[u8] {
         match &self.0[idx] {
             Param::Bytes(v) => v.as_slice(),
             _ => panic!("Param at index {} is not Bytes", idx),
-        }
-    }
-
-    pub fn bool(&self, idx: usize) -> bool {
-        match &self.0[idx] {
-            Param::Bool(v) => *v,
-            _ => panic!("Param at index {} is not a bool", idx),
         }
     }
 

@@ -633,17 +633,6 @@ impl Value<'_> {
             Value::Null => "".into(),
         }
     }
-
-    pub fn into_lower_string(self) -> String {
-        match self {
-            Value::Text(s) => s.as_ref().to_lowercase(),
-            Value::Integer(i) => i.to_string(),
-            Value::Bool(b) => b.to_string(),
-            Value::Float(f) => f.to_string(),
-            Value::Blob(b) => String::from_utf8_lossy(b.as_ref()).to_lowercase(),
-            Value::Null => "".into(),
-        }
-    }
 }
 
 impl From<Row> for Vec<String> {

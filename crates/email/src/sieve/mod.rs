@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use common::KV_SIEVE_ID;
@@ -67,11 +69,6 @@ impl SieveScript {
 
     pub fn with_size(mut self, size: u32) -> Self {
         self.size = size;
-        self
-    }
-
-    pub fn with_vacation_response(mut self, vacation_response: VacationResponse) -> Self {
-        self.vacation_response = Some(vacation_response);
         self
     }
 }
