@@ -800,31 +800,23 @@ name = "hickory-net"
 version = "0.26.3"
 dependencies = [
  "async-trait",
- "aws-lc-rs",
- "bitflags",
  "bytes",
- "cfg-if",
  "data-encoding",
  "futures-channel",
  "futures-io",
  "futures-util",
  "hickory-proto",
- "idna",
- "ipnet",
  "jni",
  "lru-cache",
  "parking_lot",
  "rand",
  "rustls",
- "rustls-pki-types",
  "rustls-platform-verifier",
  "thiserror",
  "time",
- "tinyvec",
  "tokio",
  "tokio-rustls",
  "tracing",
- "url",
 ]
 
 [[package]]
@@ -853,7 +845,6 @@ dependencies = [
 name = "hickory-resolver"
 version = "0.26.3"
 dependencies = [
- "cfg-if",
  "futures-util",
  "hickory-net",
  "hickory-proto",
@@ -871,7 +862,6 @@ dependencies = [
  "system-configuration",
  "thiserror",
  "tokio",
- "tokio-rustls",
  "tracing",
 ]
 
@@ -1115,7 +1105,6 @@ dependencies = [
 name = "imap_proto"
 version = "27.1.0-rc.52"
 dependencies = [
- "ahash",
  "base64",
  "chrono",
  "compact_str",
