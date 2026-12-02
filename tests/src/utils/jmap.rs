@@ -902,20 +902,6 @@ impl<'x> ChangeType<'x> {
             _ => panic!("Not a created change: {self:?}"),
         }
     }
-
-    pub fn as_updated(&self) -> &str {
-        match self {
-            ChangeType::Updated(id) => id,
-            _ => panic!("Not an updated change: {self:?}"),
-        }
-    }
-
-    pub fn as_destroyed(&self) -> &str {
-        match self {
-            ChangeType::Destroyed(id) => id,
-            _ => panic!("Not a destroyed change: {self:?}"),
-        }
-    }
 }
 
 impl Display for JmapResponse {

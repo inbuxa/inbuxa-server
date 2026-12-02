@@ -85,45 +85,12 @@ impl HttpRequest {
         })
     }
 
-    pub async fn patch<T: DeserializeOwned>(
-        &self,
-        query: &str,
-        body: &impl Serialize,
-    ) -> Result<T, String> {
-        self.request_raw(
-            Method::PATCH,
-            query,
-            Some(serde_json::to_string(body).unwrap()),
-        )
-        .await
-        .map(|result| {
-            serde_json::from_str::<T>(&result).unwrap_or_else(|err| panic!("{err}: {result}"))
-        })
-    }
-
-    pub async fn delete<T: DeserializeOwned>(&self, query: &str) -> Result<T, String> {
-        self.request_raw(Method::DELETE, query, None)
-            .await
-            .map(|result| {
-                serde_json::from_str::<T>(&result).unwrap_or_else(|err| panic!("{err}: {result}"))
-            })
-    }
-
     pub async fn get<T: DeserializeOwned>(&self, query: &str) -> Result<T, String> {
         self.request_raw(Method::GET, query, None)
             .await
             .map(|result| {
                 serde_json::from_str::<T>(&result).unwrap_or_else(|err| panic!("{err}: {result}"))
             })
-    }
-    pub async fn request<T: DeserializeOwned>(
-        &self,
-        method: Method,
-        query: &str,
-    ) -> Result<T, String> {
-        self.request_raw(method, query, None).await.map(|result| {
-            serde_json::from_str::<T>(&result).unwrap_or_else(|err| panic!("{err}: {result}"))
-        })
     }
 
     pub async fn send_full(

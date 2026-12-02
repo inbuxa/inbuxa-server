@@ -1895,14 +1895,6 @@ rTs9aqB3v1+OVxGxR6Na
 -----END PRIVATE KEY-----
 ";
 
-#[allow(dead_code)]
-const OIDC_SIGNATURE_KEY_ES256: &str = "-----BEGIN PRIVATE KEY-----
-MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQggybcqc86ulFFiOon
-WiYrLO4z8/kmkqvA7wGElBok9IqhRANCAAQxZK68FnQtHC0eyh8CA05xRIvxhVHn
-0ymka6XBh9aFtW4wfeoKhTkSKjHc/zjh9Rr2dr3kvmYe80fMGhW4ycGA
------END PRIVATE KEY-----
-";
-
 // inbuxa: AUTH OAUTHBEARER with each SASL response on the LMTP port after
 // STARTTLS, one attempt per response; returns the final reply lines.
 async fn lmtp_starttls_auth(sasl: &[&str]) -> Vec<String> {

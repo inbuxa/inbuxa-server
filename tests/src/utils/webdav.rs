@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use ahash::{AHashMap, AHashSet};
@@ -601,11 +603,6 @@ impl DavResponse {
         self
     }
 
-    pub fn with_redirect_to(self, url: &str) -> Self {
-        self.with_status(StatusCode::TEMPORARY_REDIRECT)
-            .with_header("location", url)
-    }
-
     pub fn with_header(self, header: &str, value: &str) -> Self {
         if self.headers.get(header).is_some_and(|v| v == value) {
             self
@@ -1070,13 +1067,6 @@ impl<'x> DavQueryResult<'x> {
                 "Expected description {description}, but got {:?}",
                 self.prop.description
             );
-        }
-        self
-    }
-    pub fn with_error(&self, error: &str) -> &Self {
-        if !self.prop.error.contains(&error.to_string()) {
-            self.response.dump_response();
-            panic!("Expected error {error}, but got {:?}", self.prop.error);
         }
         self
     }
