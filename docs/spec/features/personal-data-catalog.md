@@ -177,7 +177,7 @@ These live in inbuxa's own key space (`SUBSPACE_INBUXA`) unless noted.
 | `x:SearchStore` (Elasticsearch, Meilisearch, SQL) | full text of mail, contacts, calendars; trace keywords | the data store |
 | `x:InMemoryStore` (Redis) | rate limits, greylist, OAuth codes, Sieve seen ids | the data store |
 | `x:TracingStore`, `x:MetricsStore` | traces, metrics | the data store |
-| `x:Coordinator` (Kafka, NATS, Zenoh, Redis) | cluster broadcasts (whether personal: not confirmed) | off |
+| `x:Coordinator` (NATS, Zenoh, Redis) | cluster broadcasts (whether personal: not confirmed) | off |
 | `x:Directory` (LDAP, SQL, OIDC) | login names, passwords to verify, address lookups | internal |
 | `x:AcmeProvider`, `x:DnsServer` | hostnames, a role address; no personal data found | Let's Encrypt if chosen; manual DNS |
 

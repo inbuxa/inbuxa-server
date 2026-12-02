@@ -25,6 +25,7 @@ pub fn retired_backend(object_type: ObjectType, stored: &[u8]) -> Option<&'stati
         | (ObjectType::SearchStore, 3)
         | (ObjectType::TracingStore, 2)
         | (ObjectType::MetricsStore, 2) => Some("FoundationDB"),
+        (ObjectType::Coordinator, 2) => Some("Kafka"),
         _ => None,
     }
 }
@@ -62,6 +63,10 @@ mod tests {
         // the same tag on a type where it is still a backend
         assert_eq!(retired_backend(ObjectType::BlobStore, &stored(2)), None);
         assert_eq!(retired_backend(ObjectType::Coordinator, &stored(5)), None);
+        assert_eq!(
+            retired_backend(ObjectType::Coordinator, &stored(2)),
+            Some("Kafka")
+        );
         assert_eq!(retired_backend(ObjectType::BlobStore, &[]), None);
         assert!(
             retired_backend_details(ObjectType::SearchStore, &stored(3))

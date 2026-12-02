@@ -797,7 +797,6 @@ pub struct ClusterTaskGroupProperties {
 pub enum Coordinator {
     Disabled,
     Default,
-    Kafka(KafkaCoordinator),
     Nats(NatsCoordinator),
     Zenoh(ZenohCoordinator),
     Redis(RedisStore),
@@ -3260,19 +3259,6 @@ pub struct JokerAuthUsernamePassword {
     pub username: String,
     #[serde(rename = "password")]
     pub password: SecretKey,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct KafkaCoordinator {
-    #[serde(rename = "brokers")]
-    pub brokers: Map<String>,
-    #[serde(rename = "groupId")]
-    pub group_id: String,
-    #[serde(rename = "timeoutMessage")]
-    pub timeout_message: Duration,
-    #[serde(rename = "timeoutSession")]
-    pub timeout_session: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

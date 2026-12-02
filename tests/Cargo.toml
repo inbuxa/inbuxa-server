@@ -17,7 +17,6 @@ rocks = ["store/rocks"]
 s3 = ["store/s3"]
 redis = ["store/redis", "coordinator/redis"]
 nats = ["coordinator/nats"]
-kafka = ["coordinator/kafka"]
 azure = ["store/azure"]
 
 [dev-dependencies]

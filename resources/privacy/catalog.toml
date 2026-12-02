@@ -1560,9 +1560,6 @@ default = "none"
 [object."x:JokerAuthUsernamePassword".properties]
 password = ["credential"]
 
-[object."x:KafkaCoordinator"]
-default = "none"
-
 [object."x:LdapDirectory"]
 default = "none"
 [object."x:LdapDirectory".properties]

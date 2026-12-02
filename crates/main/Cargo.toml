@@ -59,7 +59,6 @@ redis = ["store/redis", "coordinator/redis"]
 azure = ["store/azure"]
 nats = ["coordinator/nats"]
 zenoh = ["coordinator/zenoh"]
-kafka = ["coordinator/kafka"]
 dev_mode = [ "common/dev_mode", 
              "trc/dev_mode", 
              "dav/dev_mode",

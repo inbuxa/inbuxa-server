@@ -1393,7 +1393,6 @@ impl EnumImpl for CoordinatorType {
             value.as_bytes(),
             b"Disabled" => CoordinatorType::Disabled,
             b"Default" => CoordinatorType::Default,
-            b"Kafka" => CoordinatorType::Kafka,
             b"Nats" => CoordinatorType::Nats,
             b"Zenoh" => CoordinatorType::Zenoh,
             b"Redis" => CoordinatorType::Redis,
@@ -1406,7 +1405,6 @@ impl EnumImpl for CoordinatorType {
         match self {
             CoordinatorType::Disabled => "Disabled",
             CoordinatorType::Default => "Default",
-            CoordinatorType::Kafka => "Kafka",
             CoordinatorType::Nats => "Nats",
             CoordinatorType::Zenoh => "Zenoh",
             CoordinatorType::Redis => "Redis",
@@ -1423,7 +1421,6 @@ impl EnumImpl for CoordinatorType {
         match id {
             0 => Some(CoordinatorType::Disabled),
             1 => Some(CoordinatorType::Default),
-            2 => Some(CoordinatorType::Kafka),
             3 => Some(CoordinatorType::Nats),
             4 => Some(CoordinatorType::Zenoh),
             5 => Some(CoordinatorType::Redis),

@@ -5751,7 +5751,6 @@ impl ObjectImpl for Coordinator {
         match self {
             Coordinator::Disabled => true,
             Coordinator::Default => true,
-            Coordinator::Kafka(inner) => inner.validate(errors),
             Coordinator::Nats(inner) => inner.validate(errors),
             Coordinator::Zenoh(inner) => inner.validate(errors),
             Coordinator::Redis(inner) => inner.validate(errors),
@@ -5777,10 +5776,6 @@ impl Pickle for Coordinator {
             }
             Coordinator::Default => {
                 1u16.pickle(out);
-            }
-            Coordinator::Kafka(inner) => {
-                2u16.pickle(out);
-                inner.pickle(out);
             }
             Coordinator::Nats(inner) => {
                 3u16.pickle(out);
@@ -5809,7 +5804,6 @@ impl Pickle for Coordinator {
         match u16::unpickle(stream)? {
             0 => Some(Coordinator::Disabled),
             1 => Some(Coordinator::Default),
-            2 => Pickle::unpickle(stream).map(Coordinator::Kafka),
             3 => Pickle::unpickle(stream).map(Coordinator::Nats),
             4 => Pickle::unpickle(stream).map(Coordinator::Zenoh),
             5 => Pickle::unpickle(stream).map(Coordinator::Redis),
@@ -5832,13 +5826,6 @@ impl IntoValue for Coordinator {
                 let mut obj = jmap_tools::Map::new();
                 obj.insert_unchecked(Property::Type, JmapValue::Str("Default".into()));
                 JmapValue::Object(obj)
-            }
-            Coordinator::Kafka(obj) => {
-                let mut obj = obj.into_value();
-                obj.as_object_mut()
-                    .unwrap()
-                    .insert_unchecked(Property::Type, JmapValue::Str("Kafka".into()));
-                obj
             }
             Coordinator::Nats(obj) => {
                 let mut obj = obj.into_value();
@@ -5889,7 +5876,6 @@ impl RegistryJsonPatch for Coordinator {
             match object_type(&pointer, &value)? {
                 CoordinatorType::Disabled => *self = Coordinator::Disabled,
                 CoordinatorType::Default => *self = Coordinator::Default,
-                CoordinatorType::Kafka => *self = Coordinator::Kafka(Default::default()),
                 CoordinatorType::Nats => *self = Coordinator::Nats(Default::default()),
                 CoordinatorType::Zenoh => *self = Coordinator::Zenoh(Default::default()),
                 CoordinatorType::Redis => *self = Coordinator::Redis(Default::default()),
@@ -5904,7 +5890,6 @@ impl RegistryJsonPatch for Coordinator {
         match self {
             Coordinator::Disabled => pointer.assert_eof(),
             Coordinator::Default => pointer.assert_eof(),
-            Coordinator::Kafka(inner) => inner.patch(pointer, value),
             Coordinator::Nats(inner) => inner.patch(pointer, value),
             Coordinator::Zenoh(inner) => inner.patch(pointer, value),
             Coordinator::Redis(inner) => inner.patch(pointer, value),
@@ -5919,7 +5904,6 @@ impl Coordinator {
         match self {
             Coordinator::Disabled => CoordinatorType::Disabled,
             Coordinator::Default => CoordinatorType::Default,
-            Coordinator::Kafka(_) => CoordinatorType::Kafka,
             Coordinator::Nats(_) => CoordinatorType::Nats,
             Coordinator::Zenoh(_) => CoordinatorType::Zenoh,
             Coordinator::Redis(_) => CoordinatorType::Redis,
@@ -23601,88 +23585,6 @@ impl RegistryJsonPropertyPatch for JokerAuthUsernamePassword {
                 .username
                 .patch(pointer.with_validators(&[StringValidator::Trim]), value),
             Some(Property::Password) => self.password.patch(pointer, value),
-            Some(Property::Type) => Ok(MaybeUnpatched::Unpatched {
-                property: Property::Type,
-                value,
-            }),
-            _ => Err(PatchError::new(pointer, "Invalid property")),
-        }
-    }
-}
-
-impl KafkaCoordinator {
-    fn validate(&self, errors: &mut Vec<ValidationError>) -> bool {
-        let neb = errors.len();
-        let value = &self.brokers;
-        for value in value.iter() {
-            if value.is_empty() {
-                errors.push(ValidationError::required(Property::Brokers));
-            }
-        }
-        if value.len() < 1 {
-            errors.push(ValidationError::min_items(Property::Brokers, 1));
-        }
-        let value = &self.group_id;
-        if value.is_empty() {
-            errors.push(ValidationError::required(Property::GroupId));
-        }
-        errors.len() == neb
-    }
-}
-
-impl Pickle for KafkaCoordinator {
-    fn pickle(&self, out: &mut Vec<u8>) {
-        self.brokers.pickle(out);
-        self.group_id.pickle(out);
-        self.timeout_message.pickle(out);
-        self.timeout_session.pickle(out);
-    }
-
-    fn unpickle(stream: &mut crate::pickle::PickledStream<'_>) -> Option<Self> {
-        let mut this = Self::default();
-        this.brokers = Pickle::unpickle(stream)?;
-        this.group_id = Pickle::unpickle(stream)?;
-        this.timeout_message = Pickle::unpickle(stream)?;
-        this.timeout_session = Pickle::unpickle(stream)?;
-        Some(this)
-    }
-}
-
-impl Default for KafkaCoordinator {
-    fn default() -> Self {
-        Self {
-            brokers: Default::default(),
-            group_id: Default::default(),
-            timeout_message: Duration::from_millis(5000),
-            timeout_session: Duration::from_millis(5000),
-        }
-    }
-}
-
-impl IntoValue for KafkaCoordinator {
-    fn into_value(self) -> JmapValue<'static> {
-        let mut map = jmap_tools::Map::with_capacity(6);
-        map.insert_unchecked(Property::Brokers, self.brokers.into_value());
-        map.insert_unchecked(Property::GroupId, self.group_id.into_value());
-        map.insert_unchecked(Property::TimeoutMessage, self.timeout_message.into_value());
-        map.insert_unchecked(Property::TimeoutSession, self.timeout_session.into_value());
-        JmapValue::Object(map)
-    }
-}
-
-impl RegistryJsonPropertyPatch for KafkaCoordinator {
-    fn patch_property<'x>(
-        &mut self,
-        mut pointer: JsonPointerPatch<'_>,
-        value: JmapValue<'x>,
-    ) -> PatchResult<'x> {
-        match pointer.next_property() {
-            Some(Property::Brokers) => self.brokers.patch(pointer, value),
-            Some(Property::GroupId) => self
-                .group_id
-                .patch(pointer.with_validators(&[StringValidator::Trim]), value),
-            Some(Property::TimeoutMessage) => self.timeout_message.patch(pointer, value),
-            Some(Property::TimeoutSession) => self.timeout_session.patch(pointer, value),
             Some(Property::Type) => Ok(MaybeUnpatched::Unpatched {
                 property: Property::Type,
                 value,

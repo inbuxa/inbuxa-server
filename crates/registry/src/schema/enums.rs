@@ -265,7 +265,6 @@ pub enum CoordinatorType {
     #[default]
     Disabled = 0,
     Default = 1,
-    Kafka = 2,
     Nats = 3,
     Zenoh = 4,
     Redis = 5,

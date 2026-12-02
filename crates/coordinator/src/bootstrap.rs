@@ -13,7 +13,7 @@ use store::{InMemoryStore, registry::bootstrap::Bootstrap};
 #[allow(unreachable_patterns)]
 impl Coordinator {
     pub async fn build(bp: &mut Bootstrap, _in_memory: &InMemoryStore) -> Option<Self> {
-        let result = match bp.setting_infallible::<structs::Coordinator>().await {
+        let result = match bp.setting_unless_retired::<structs::Coordinator>().await? {
             structs::Coordinator::Disabled => Ok(Coordinator::None),
             #[cfg(feature = "redis")]
             structs::Coordinator::Default => {
@@ -25,10 +25,6 @@ impl Coordinator {
                             .to_string(),
                     )
                 }
-            }
-            #[cfg(feature = "kafka")]
-            structs::Coordinator::Kafka(kafka_coordinator) => {
-                crate::backend::kafka::KafkaPubSub::open(kafka_coordinator).await
             }
             #[cfg(feature = "nats")]
             structs::Coordinator::Nats(nats_coordinator) => {
