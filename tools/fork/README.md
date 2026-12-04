@@ -1,5 +1,10 @@
 # Fork tooling
 
+Imports ended with upstream v0.16.27, and the `upstream` branch these tools
+wrote to was removed on 3 December 2026 (docs/spec/SPEC.md §2.2a). `strip.py`
+still makes stripped snapshots for reading upstream changes side by side; the
+checks below run in CI on every push.
+
 ## strip.py
 
 Makes an Enterprise-free snapshot of an upstream release. See the docstring

@@ -14,12 +14,11 @@ beneath upstream's own notice:
      * Modified by Coffey Labs in 2026 for INBUXA.
 
 "Changed" is measured against the newest stripped snapshot this tree has
-merged, a commit on the `upstream` branch (docs/spec/SPEC.md §2.2a), so the
+merged, an "Import upstream v…" commit (docs/spec/SPEC.md §2.2a), so the
 list is what actually differs rather than a guess. It's found in the tree's
 own history, by the strip's commit subject, not taken from the branch head:
-a branch that merges a new release is checked against it, and every other
-branch against the release it's built on, whenever the `upstream` branch
-moves. A file counts as
+a branch that merged a new release was checked against it, and every other
+branch against the release it's built on. A file counts as
 upstream's when its header names Stalwart Labs as a copyright holder; files
 the fork wrote carry their own copyright and need nothing. Files with no
 comment header at all (README, manifests) are covered by the README's prose.
