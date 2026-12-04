@@ -119,13 +119,19 @@ Upstream's git history contains the Enterprise code, so the fork can never
 share it. There's no `git fork`, and no upstream remote in the fork's
 repository. Instead:
 
-- An **`upstream`** branch holds one commit per upstream release: the
+- An **`upstream`** branch held one commit per upstream release: the
   stripped tree, and its strip report in the commit message (release tag,
-  upstream commit, counts, verification result). Nothing else is ever
+  upstream commit, counts, verification result). Nothing else was ever
   committed there.
-- **`main`** is the fork. A new release arrives by stripping it onto
+- **`main`** is the fork. A new release arrived by stripping it onto
   `upstream`, then merging `upstream` into `main`. Git's three-way merge then
-  does what a fork's rebase would, without the history.
+  did what a fork's rebase would, without the history.
+- **Imports ended with v0.16.27**, and the `upstream` branch was removed on
+  3 December 2026. Every import from v0.16.22 to v0.16.27 is still in
+  `main`'s history as an "Import upstream v…" commit, merged by the commit
+  after it. The v1.0.0 snapshot, stripped but never merged, is kept as the
+  signed tag `archive/upstream-v1.0.0-stripped`. Upstream fixes are now
+  ported to `main` by hand, each with its own test.
 - The upstream clone the tool reads from lives outside the fork's repository
   and is never pushed anywhere.
 - Each import's full strip report is committed on `main` under
