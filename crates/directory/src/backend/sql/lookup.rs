@@ -27,7 +27,7 @@ impl SqlDirectory {
         if secret.is_empty() {
             return Err(trc::AuthEvent::Failed
                 .into_err()
-                .details("Empty secret rejected")
+                .reason("Empty secret rejected")
                 .ctx(trc::Key::AccountName, username.to_string()));
         }
 
@@ -39,7 +39,7 @@ impl SqlDirectory {
         ) else {
             return Err(trc::AuthEvent::Failed
                 .into_err()
-                .details("SQL login query did not return an account")
+                .reason("SQL login query did not return an account")
                 .ctx(trc::Key::AccountName, username.to_string()));
         };
 
@@ -48,13 +48,15 @@ impl SqlDirectory {
             if !verify_secret_hash(account_secret, secret.as_bytes()).await? {
                 return Err(trc::AuthEvent::Failed
                     .into_err()
-                    .details("Invalid credentials")
+                    .reason("Invalid credentials")
                     .ctx(trc::Key::AccountName, username.to_string()));
             }
         } else {
-            return Err(trc::AuthEvent::Error
+            // inbuxa: answered as a wrong password, so the reply doesn't
+            // tell an account without a secret apart from any other
+            return Err(trc::AuthEvent::Failed
                 .into_err()
-                .details("Account does not have a secret")
+                .reason("Account does not have a secret")
                 .ctx(trc::Key::AccountName, username.to_string()));
         }
 
