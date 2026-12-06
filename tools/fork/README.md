@@ -138,3 +138,12 @@ included.
 Says whether a branch changes only top-level `*.md` files and `docs/`. GitHub's
 `ci.yml` uses the answer to skip the build for those branches, and still reports
 success to Gitea. `main` always builds. `fork-checks` runs either way.
+
+## divergence/
+
+Measures how far the server, the console and inbuxa-migrate have moved from
+upstream's code, line by line, and scans every file version in a release's
+history for code licensed only under upstream's commercial license. These
+produce the numbers on the documentation's provenance page; the
+[README](divergence/README.md) there gives the commands and the lists they
+use. Not run in CI, except for its tests.

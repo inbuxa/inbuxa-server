@@ -1,0 +1,29 @@
+# inbuxa-admin: upstream's history up to web interface v1.0.11 (dc462b1), which the fork carries.
+dc462b137fbee9c2193946a6db554ff20bcc9b07  # 2026-09-15 Sievepad integration
+b0b8e4e090c646762d60e460d91424a8e60564a7  # 2026-09-04 v1.0.10
+af11f5119c1aa299e2f56965b813a30136cd4009  # 2026-08-24 v1.0.9
+8cab61a9c5791d1c277bfa2e5b35c780ae58dd0a  # 2026-07-31 v1.0.8
+189e270785a6953a99d11c958fd52daa94e1f5c7  # 2026-07-30 v1.0.7 (fixes #17)
+f18f3012aa63c1df50979a4fb4c7bdbcaf915075  # 2026-07-28 v1.0.6
+5eea77346a55c1e07e15f3ae60b6d36164dad8da  # 2026-07-28 v1.0.6
+e080a6e061197d870724dec0e094aadd77ac6321  # 2026-06-23 Properly serialize `date` filters when applying them to the list filter
+574de03e4205dd38bb08285eec21b09e01a70abb  # 2026-06-21 Include required JMAP capabilities in `using`
+a7fda8bd6b70e7b943dd219651ee57cf8fb37da9  # 2026-05-25 Default scopes omit `offline_access` (fixes #10)
+001a1f3a153a7aa0a23076f2e58e7eb13744d9d5  # 2026-05-11 v1.0.4
+782dde05739d8c4432702b3896ce520af80a90c0  # 2026-05-07 Align `base32` alphabet with the server
+cbe77f9e4a71a41a883035e1d886ab11a649fe63  # 2026-05-05 v1.0.3
+e9b9efa084bcd3db6b5275b532f3b22cbf866d10  # 2026-05-04 Fix: Resolve object ids in map keys
+dee0f7fbe391101eff7f6909a4fe08e41ac6c2d2  # 2026-05-01 Fix broken "Delivery History" link on OSS/Community editions
+ba6b4472d2536e4c229d1bee6ed1e4f305f9f8fa  # 2026-04-30 Display validation errors returned by the server
+612fd796f3da5787168ab15cea998177291ee4de  # 2026-04-30 Add "Copy Secret" button to TOTP setup flow
+a3376b0a7d3f42341c40e46af0af4ae86852b08d  # 2026-04-30 Include `email` and `profile` scopes in OIDC authentication requests
+2344c966519885343281254d4bd956571a8a76ef  # 2026-04-25 Include `openid` scope in OIDC authentication requests
+68f0ca3629222b5c79f2de9d3e39031d1fef0fac  # 2026-04-23 Fix mobile display issues (fixes #4)
+47fcf1fe08c755d57413a25ff958c21fbfafd30c  # 2026-04-23 Logout users from OIDC provider when logging out of the app
+27ba55fbf6ae776bf74f73df85383f113adefe46  # 2026-04-22 Fix: Editing a secret clears its masked value
+35e0ef74b9b864b7cf71c84500df9a2c4055caf7  # 2026-04-21 Fix array label properties display
+cfb3a308cd549b18cd0801f2d47632dddffd9493  # 2026-04-20 Updated screencast
+80727bbb7742084ac31ba116a4306ce6aea967cc  # 2026-04-20 Use happy-dom as vitest environment
+af2b833e9949482a86bd9a638d8c44a5da295912  # 2026-04-20 Updated CI
+44706167751d5b37271cbfced5aec32c991e56a8  # 2026-04-20 Initial commit
+e72c9614f1aa63e9017740ecc1b9befc8b31c0a1  # 2026-04-08 Initial commit

@@ -1,0 +1,56 @@
+# inbuxa-migrate: upstream's history up to 486a384, which the fork carries, and the later snapshot imports up to v1.1.0.
+08c1c5ac848fdd2ccc47005afadbf9c8bb5df8f2  # 2026-06-15 v1.0.3
+0aaad2fd57537aaca0a5161df720b5427af9b528  # 2026-06-21 v1.0.4
+0c02119dba32aa111e38140eecdc4d92074f9fc6  # 2026-11-13 Import upstream v1.0.16, renamed
+0dfbaf8096012b66d5d2489bd64e085de7b54c24  # 2026-05-29 Fix sync issues
+0f28e9b17ee364cad290e85c9c4a7a3917ad2dd4  # 2026-07-12 WebDAV import materialised the account root collection as a directory named after the account displayname (fixes #18)
+1596cabd512a316ecd0f72ea357d839d367081b0  # 2026-09-28 v1.0.11
+1cc633f39c12534a75c80761efd5f556634b218c  # 2026-08-16 v1.0.8 (fixes #29 fixes #30 fixes #31)
+24dadff463b73367047ece68298727d94376cd6b  # 2026-07-07 Mapping existing special mailbox fails after `alreadyExists` response (fixes #17)
+294cd8e775f0ca3232e71efe16948049625ce6af  # 2026-05-30 ci: stop dist from validating wix/main.wxs against its template
+295038d8c06a3554df5aea69d943eafce0df1534  # 2026-06-10 Fix MS Exchange EWS: add support for version negotiation and other enhancements (closes #6)
+3a04a6e1fd447a84c9a57e851386f8e1929f5017  # 2026-09-30 Added EWS details
+3e9d4593f7e8a3fe199aef8177b89197ff14d823  # 2026-06-24 Use tgz instead of xz (closes #10)
+4102b5f4ae9ee5867a3d65be5529ba879bbb20fd  # 2026-06-19 Include correct JMAP capabilities in `using`
+423b7616172407573c3df33dad5edcbc8dc65df9  # 2026-08-22 v1.0.9
+42f7c879115cd2179eff067f01ac14cdc4fad0ec  # 2026-08-27 v1.0.10
+486a3847121732fc46c2433de0e0ed50bbcb5825  # 2026-09-30 Merge branch 'main' of github.com:stalwartlabs/vandelay
+48e38f19f3e27989d9797749e505344a9fe9c6a9  # 2026-06-11 v1.0.2
+49f344660ab15fbb3841daa5fecc52d776c6af76  # 2026-06-09 Fix IMAP: Import fails with `BAD` on servers that advertise `LIST-EXTENDED` without `SPECIAL-USE` (closes #5)
+4cecb6abb5cc9850cbcfc984953e2ca2987284cc  # 2026-05-30 ci: update rust toolchain in matrix and dedup takeout walk by canonical path
+5197ed6a11de4f27be6d74919c0c0f1881d03e9d  # 2026-06-04 Fix MS Exchange duplicate ids issue
+568ada35b603199273084a6dd997aa17b2613f4e  # 2026-10-30 Import upstream v1.0.13, renamed
+576073f8c9fb6f01585944ccb84c517d917b90a0  # 2026-05-29 Initial commit
+5dc92c7329f3c1e78a3f1f225e29baf1fe389444  # 2026-09-28 Migrate to encodify
+6afddcf43b352981996a43195af8243bca7ffeba  # 2026-11-17 Import upstream v1.1.0, renamed
+6ca561fff5ef6972b7e61ceb9613f69f0a522cec  # 2026-06-27 Fix: Strict `RFC822.SIZE` == `BODY[]` length check discards good mail
+70fa688d256c8a9dccebda73990c4f6fdad149cd  # 2026-09-28 Fix IMAP: import failed after authenticating to Dovecot when a capability contained `:`, such as `IMAPSIEVE=sieve://...` (fixes #43)
+76e2860b43d73e6fbd9f9a06b6bf5d457471a950  # 2026-06-15 Google takeout: Decode MIME-encoded values in `X-Gmail-Labels` (fixes #7)
+7f9e77ae585df89c300a022dce78224929989ad0  # 2026-07-08 Add vCard X-label tests
+824166ce54b615b0cf6863d270ae2f65756abacd  # 2026-07-12 v1.0.6
+846fc88f7e058a636306127dde9eaf8c3ee2f518  # 2026-07-18 Improve verbosity (closes #4 closes #19)
+8d385751f2c2736526b35ee158c495a2daf03485  # 2026-06-04 v1.0.1
+97708c111c03f3ff843517b376ea8821af2a2301  # 2026-10-30 Import upstream 486a384 (v1.0.11 and later), renamed
+9fc9178b67be3a824273c6590df66451154dc0e7  # 2026-07-17 Crypto provider test fixes
+a5d66c51c10d6c9032cc982daafef7e3bd80cb30  # 2026-11-02 Import upstream v1.0.14, renamed
+adbd0276a6f092b728aa2a03a79f0555386e8422  # 2026-06-10 EWS fixes
+b17380521283839b55b4c84e04fef2f6fa884c15  # 2026-05-30 v1.0.0
+bf0ef2083bebe5fe21938c4e7113a426685d9b84  # 2026-06-10 Fix MS Exchange EWS: add support for version negotiation and other enhancements (closes #6)
+c13435b8f74922044323d02cb0b469cfcbbb90d2  # 2026-07-17 Report user friendly error message when `urn:ietf:params:jmap:principals` is not supported and no accountId is provided (closes #21)
+c1f3f742fe03f8c9583a9b3aa316545c537cc41b  # 2026-06-15 Mailbox roles must be unique per archive (fixes #8)
+c4e06bd87da0350c6689b3b80a34d69f0e1a0a60  # 2026-07-28 Testcontainer fixes
+c572cacb5c53545f9c15b2e3288af721ab498608  # 2026-07-17 Fix: ureq default features pull in an unused crypto provider and CA bundle (closes #23)
+c89c5af37c7d6a873721e740b67a323858981825  # 2026-05-30 Export archive to Maildir python helper
+cbcf0a1a8497e0cb0e0d9a7b2398bbb914e85576  # 2026-06-21 Fix: Failures are double-counted
+ceb8e1815c776f7d3a65921a9a0617f9d0cdd052  # 2026-06-28 Self heal on `blobNotFound` errors when exporting data (closes #13)
+d9fcd46b1c868e174b1ccfc09957bba2df4af09e  # 2026-11-08 Import upstream v1.0.15, renamed
+e00909640ae6e5a8d2c0c9981856c10da15c2f89  # 2026-08-27 MS Exchange Graph fixes
+e49a7db2784587f88c7a0ce70695df3091439b02  # 2026-06-04 Fix MS Exchange to JSCalendar conversion (closes #1 closes #2)
+e4dc6767ffb1c025eac3b4d2e424696676c34fea  # 2026-05-30 ci: pin rust toolchain and make takeout walker compile on windows
+e88e213987472cc5c70f4a146e2a9db85c276e25  # 2026-06-10 EWS fixes - part 2
+e8d98abccbf7bcf9e1267f1fe0c6550e6eb5f926  # 2026-08-27 MS Exchange Graph: Import the default Contacts folder, recover series exceptions (fixes #39)
+ec6b3f9d15b0f44cc7f38e2deeb1015907f368d7  # 2026-07-12 Update CI node version
+f263f57c09a822a6ba7bb408ff45a8dc13772024  # 2026-06-10 EWS fixes - part 3
+f35c6fd90a5d66b7087ebf88b86072cc89c1bd3b  # 2026-07-17 Report which email failed to import when the blob is too large (fixes #22)
+f7371cc2aefe29b1ec9b7751c50bc20b787632c7  # 2026-06-10 Fix MS Exchange EWS: add support for version negotiation and other enhancements (closes #6)
+fe16f2b2fe1733e8ebbb6e7df6299eb464d2acf1  # 2026-07-26 IMAP import failed with "LIST mailbox name missing" when a mailbox name is a purely numeric unquoted atom (closes #26)

@@ -1,0 +1,8 @@
+# inbuxa-server: the commits that brought upstream's code in, one snapshot each.
+7dae9b29fd06e1fd868af468eb0a08062d1e389d  # 2026-09-18 Import upstream v0.16.22, stripped
+083474f67a6f38f0165ff2d6791d35fb778c843e  # 2026-09-18 Re-import upstream v0.16.22, stripped (strip tool update)
+3a272096c006273cd030fbf86a0354d1ba707d1d  # 2026-09-22 Import upstream v0.16.23, stripped
+f59b084ce5420ceea62ce96fe0430630d20f14aa  # 2026-09-28 Import upstream v0.16.24, stripped
+72f8ddd5e7ee42188d000d7306332b2a1f1d518d  # 2026-10-05 Import upstream v0.16.25, stripped
+1fd32c51a09f45e24a7c9fcb7a10f990160d22f6  # 2026-10-12 Import upstream v0.16.26, stripped
+ad1330fa6665e15f1bd66d53af14aa73be2e85cf  # 2026-10-18 Import upstream v0.16.27, stripped
