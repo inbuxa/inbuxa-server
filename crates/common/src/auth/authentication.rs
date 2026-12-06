@@ -42,6 +42,9 @@ pub struct Username {
 
 impl Server {
     pub async fn authenticate(&self, req: &AuthRequest) -> trc::Result<AccessToken> {
+        #[cfg(not(feature = "test_mode"))]
+        let started = std::time::Instant::now();
+
         match Box::pin(self.route_auth_request(req))
             .await
             // inbuxa: AL-2: a locked account fails as a wrong password does,
@@ -70,14 +73,23 @@ impl Server {
                     self.audit_sign_in_failed(req).await;
                 }
 
-                // Random delay to mitigate user enumeration attacks
+                // inbuxa: every failed sign-in answers within the same
+                // window, counted from when it started, so the time a
+                // password hash or a directory lookup took doesn't tell an
+                // unknown address from a known one with the wrong password
                 #[cfg(not(feature = "test_mode"))]
                 {
                     use store::rand::{self, RngExt};
 
-                    let delay = rand::rng().random_range(50..500);
-                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                    let window = std::time::Duration::from_millis(
+                        rand::rng().random_range(FAILED_SIGN_IN_WINDOW_MS),
+                    );
+                    if let Some(rest) = window.checked_sub(started.elapsed()) {
+                        tokio::time::sleep(rest).await;
+                    }
                 }
+
+                let err = client_facing_auth_error(err);
 
                 if matches!(
                     err.as_ref(),
@@ -794,6 +806,36 @@ impl<'x> JwtClaims<'x> {
     }
 }
 
+/// How long a failed sign-in takes to answer, in milliseconds, counted
+/// from when it started: long enough to cover a password hash check or a
+/// directory lookup, with jitter on top.
+#[cfg(not(feature = "test_mode"))]
+const FAILED_SIGN_IN_WINDOW_MS: std::ops::Range<u64> = 400..600;
+
+/// inbuxa: what a client is told about a failed sign-in. A wrong password,
+/// an unknown address and an account without a password must read the
+/// same, so a failure keeps only its type: the directory's own wording moves
+/// to the reason, which goes to the log. A store or directory error (a
+/// database down, a query that fails) becomes a plain sign-in error, so its
+/// name and code don't reach someone who hasn't signed in; the original is
+/// kept as the cause, for the log.
+pub fn client_facing_auth_error(mut err: trc::Error) -> trc::Error {
+    match err.as_ref() {
+        trc::EventType::Store(_) => err.wrap(trc::EventType::Auth(trc::AuthEvent::Error)),
+        trc::EventType::Auth(trc::AuthEvent::Failed) => {
+            err.take_value(trc::Key::Code);
+            match err.take_value(trc::Key::Details) {
+                Some(trc::Value::None) | None => err,
+                Some(details) if err.value(trc::Key::Reason).is_none() => {
+                    err.ctx(trc::Key::Reason, details)
+                }
+                Some(details) => err.ctx(trc::Key::Contents, details),
+            }
+        }
+        _ => err,
+    }
+}
+
 impl UsernameParts {
     pub fn new(address: &str) -> Self {
         let mut account = Username {
@@ -960,5 +1002,52 @@ mod tests {
                 "Token {token:?} was parsed as a JWT"
             );
         }
+    }
+
+    #[test]
+    fn failed_sign_ins_read_the_same() {
+        let unknown = trc::AuthEvent::Failed
+            .into_err()
+            .details("SQL login query did not return an account");
+        let wrong = trc::AuthEvent::Failed
+            .into_err()
+            .details("Invalid credentials")
+            .code("42P01");
+        let plain = trc::AuthEvent::Failed
+            .into_err()
+            .reason("Account is locked");
+
+        for err in [unknown, wrong, plain] {
+            let err = client_facing_auth_error(err);
+            assert!(err.matches(trc::EventType::Auth(trc::AuthEvent::Failed)));
+            assert_eq!(err.value_as_str(trc::Key::Details), None, "{err:?}");
+            assert_eq!(err.value_as_str(trc::Key::Code), None, "{err:?}");
+            // what the directory said is still there for the log
+            assert!(err.value_as_str(trc::Key::Reason).is_some(), "{err:?}");
+        }
+    }
+
+    #[test]
+    fn store_errors_become_a_plain_sign_in_error() {
+        let err = client_facing_auth_error(
+            trc::StoreEvent::PostgresqlError
+                .into_err()
+                .code("42P01")
+                .details("relation \"group_members\" does not exist"),
+        );
+        assert!(err.matches(trc::EventType::Auth(trc::AuthEvent::Error)));
+        assert_eq!(err.value_as_str(trc::Key::Details), None);
+        assert_eq!(err.value_as_str(trc::Key::Code), None);
+        assert!(matches!(
+            err.value(trc::Key::CausedBy),
+            Some(trc::Value::Event(cause))
+                if cause.matches(trc::EventType::Store(trc::StoreEvent::PostgresqlError))
+        ));
+    }
+
+    #[test]
+    fn other_errors_pass_through() {
+        let err = client_facing_auth_error(trc::AuthEvent::MfaRequired.into_err().details("x"));
+        assert_eq!(err.value_as_str(trc::Key::Details), Some("x"));
     }
 }

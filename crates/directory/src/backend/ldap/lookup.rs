@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use super::{LdapDirectory, LdapMappings};
@@ -21,7 +23,7 @@ impl LdapDirectory {
         if secret.is_empty() {
             return Err(trc::AuthEvent::Failed
                 .into_err()
-                .details("Empty secret rejected"));
+                .reason("Empty secret rejected"));
         }
         let mut conn = self.pool.get().await.map_err(|err| err.into_error())?;
 
@@ -53,14 +55,14 @@ impl LdapDirectory {
                 } else {
                     return Err(trc::AuthEvent::Failed
                         .into_err()
-                        .details("Secret rejected during auth bind using lookup filter")
-                        .details(vec![result.dn, filter]));
+                        .reason("Secret rejected during auth bind using lookup filter")
+                        .ctx(trc::Key::Contents, vec![result.dn, filter]));
                 }
             } else {
                 return Err(trc::AuthEvent::Failed
                     .into_err()
-                    .details("Auth bind lookup filter yielded no results")
-                    .details(vec![filter]));
+                    .reason("Auth bind lookup filter yielded no results")
+                    .ctx(trc::Key::Contents, vec![filter]));
             }
         } else {
             let filter = self.mappings.filter_login.build(username);
@@ -69,14 +71,16 @@ impl LdapDirectory {
                     if !verify_secret_hash(account_secret, secret.as_bytes()).await? {
                         return Err(trc::AuthEvent::Failed
                             .into_err()
-                            .details("Invalid credentials")
-                            .details(vec![filter]));
+                            .reason("Invalid credentials")
+                            .ctx(trc::Key::Contents, vec![filter]));
                     }
                 } else {
-                    return Err(trc::AuthEvent::Error
+                    // inbuxa: answered as a wrong password, as in the SQL
+                    // directory
+                    return Err(trc::AuthEvent::Failed
                         .into_err()
-                        .details("Account does not have a secret")
-                        .details(vec![filter]));
+                        .reason("Account does not have a secret")
+                        .ctx(trc::Key::Contents, vec![filter]));
                 }
                 if result.account.email.is_empty() {
                     result.account.email =
@@ -86,8 +90,8 @@ impl LdapDirectory {
             } else {
                 return Err(trc::AuthEvent::Failed
                     .into_err()
-                    .details("Authentication filter yielded no results")
-                    .details(vec![filter]));
+                    .reason("Authentication filter yielded no results")
+                    .ctx(trc::Key::Contents, vec![filter]));
             }
         };
 
