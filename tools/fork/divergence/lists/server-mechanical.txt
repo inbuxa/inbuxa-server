@@ -1,0 +1,38 @@
+# inbuxa-server: commits that only renamed, reformatted, added a notice or bumped a version.
+966241070e6adc932302d336f9d759eb76227896  # 2026-10-05 Name Coffey Labs LLC as the copyright holder
+6b3ba85dc8b9322dc53017ce075adda9d26ba7b9  # 2026-10-27 Format the tree with rustfmt, and check it in CI
+6a53d471064b60c5bd4fb8666aba4f82c30eabc2  # 2026-09-19 Mark the files this fork changed (AGPL section 5(a))
+cc6f1eb298dc6583d5cb60ab5123f8f2f6d5a925  # 2026-09-22 Rename the identifiers that carried the upstream name
+89665decfacbb4d3ba319c1877a67ebf8100bdd8  # 2026-09-18 Rebrand to INBUXA: product name, protocol greetings, sign-in page, calendar templates, logos, README
+a993f9ab01a5158365bdc651a33bb2efc0603994  # 2026-09-22 Write the brand in lowercase where people see it
+7348dc7efbe6eeee4b9c10576add0f35723f97bf  # 2026-10-18 Keep the upstream name out of v0.16.27's new strings
+a19d9eec89898485308eba8aef96db9f3f249044  # 2026-10-05 Add the modification notice to the files this changes
+5c1c4c62486204e5b207658d768e32c69773f1d5  # 2026-10-05 Add the modification notice to the files this changes
+9e9b71dea141f9a31f4899e38c723fa465cbcd2c  # 2026-11-09 store: modification notices
+ff145da31ebc402388e4a193c34cd4cf26959147  # 2026-11-18 Modification notice on bootstrap.rs
+11d780b3d3d5850c23aa6dab3a78766b3338a4fa  # 2026-09-18 Copyright of the fork's own files is Coffey Labs's
+3a2836ef24b97de829cadcf945a3323f830da331  # 2026-10-28 One version for the workspace: 27.1.0-rc.1, shown as 27.1-rc.1
+ca8e2aa4ffd93315efbc7a9c16c0ab1abb5d35cb  # 2026-11-10 trc: rustfmt the new event's description line (#364)
+8ea3d6b29e52f00979547aa5076f8e64e16366ee  # 2026-11-24 Format the #614 system test case
+d3f0b36dd2b942c95f8e8eec0a9ad6af404a0fee  # 2026-09-18 Packaging: the binary and package are inbuxa, INBUXA_* settings with STALWART_* fallback
+7f14992e81de73ef321709bd470f762cfcb1588f  # 2026-09-22 Keep the upstream project's name out of user-visible strings
+b353f4ad2a88b85ac0582c688ddaa52f094e3266  # 2026-09-22 Keep the upstream project's name out of the version string
+e3b1a4d2dea6661380785bf7ac9e8ec7aee9c6e9  # 2026-11-20 Version 27.1-rc.37
+d3273f5f7661f6deb65dbad934e4d97d3f1013e5  # 2026-11-19 Version 27.1-rc.33
+26784749251c6ad8be3bd2a8e0b5d28117b91439  # 2026-11-18 Version 27.1-rc.32
+6cf790030699bbe0034120c0d4650bd691a3d72d  # 2026-11-18 Version 27.1-rc.31
+03c2a5d084698508ec785c7cf6e88b4a9b24f8e0  # 2026-11-18 Version 27.1-rc.30
+2d752471ca9d28fb4ff0b33380aa300d756781e4  # 2026-11-17 Version 27.1-rc.29
+4e9a63fe164bdb0ca3f3518bb321b6a6e900f647  # 2026-11-17 Version 27.1-rc.28
+b25364c0e7c953ac5e6329606452c6b6feb91a28  # 2026-11-17 Version 27.1-rc.27
+2e26b8f21d8c325de6c5eff5a3a5ccd2afcd85c4  # 2026-11-17 Version 27.1-rc.26
+1ea6ee12ecf45805bdaf84ed841b25c5de46f0d1  # 2026-11-16 Version 27.1-rc.25
+946be062305f29a8eadf5cb16273be5b2b5165dd  # 2026-11-16 Version 27.1-rc.24
+181d1931a186b2de8ac78218987f6328df1da720  # 2026-11-14 Version 27.1-rc.23
+1cfa7be7a2e83421f17d1d0ab5f0119393d5cf67  # 2026-11-11 Version 27.1-rc.21
+3859931046732475080263b7bea6e0eb50fe72e1  # 2026-11-08 Version 27.1-rc.15
+5d527335ed933580e2412944e003d36e7848ffac  # 2026-11-08 Version 27.1-rc.14
+f5e21fa4e15d7d363758e5baab6f5c1347576dd5  # 2026-11-07 Version 27.1-rc.13
+178b294bfbaca97570bf87a1a9cbcdc2db72b3f0  # 2026-11-06 Version 27.1-rc.12
+437a618243ee39a3a2799a95839f8ab20704efb1  # 2026-11-06 Version 27.1-rc.11
+6672a65a1f45ca7470c566422a090dac5c37a517  # 2026-11-06 Version 27.1-rc.10

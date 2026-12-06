@@ -1,0 +1,19 @@
+# inbuxa-migrate: commits that only renamed, set the copyright line or contact, or bumped a version.
+d8542494f79ff584d3a6d7125e6be0457b20f702  # 2026-10-06 Use legal@coffeylabs.org as the copyright contact
+08905c0916f430d7756be476c4986755a544c741  # 2026-10-05 Name Coffey Labs LLC as the copyright holder
+5931b06392dc721291dbb7e256cca6f652da29ea  # 2026-09-30 Rename to inbuxa-migrate
+2f8908e79f1466c13e292ee97808d5b3b0871abd  # 2026-11-17 Version 27.1.0-rc.16
+db613cbc07e16c07b8be54a1e8063fdd0569e115  # 2026-11-17 Version 27.1.0-rc.15
+62d00525ec3a587f90e1cbe0eeb8894d097583e5  # 2026-11-13 Version 27.1.0-rc.14
+6bda21a10ecede7aec87352711023e689d049fd6  # 2026-11-12 Version 27.1.0-rc.13
+e13c689cc23549a9ab4aae9177dec9c3928547cd  # 2026-11-09 Version 27.1.0-rc.12
+840085d634733dfc8c30256bb32c64fe82147959  # 2026-11-03 Version 27.1.0-rc.11
+6bba304ef3a08982d00af9fd082fe1109e8d5ebc  # 2026-10-31 Version 27.1.0-rc.10
+e26b793659fb3b3115cc9ffc4d1e2d9b32bc1e00  # 2026-10-31 Version 27.1.0-rc.9
+34d6c2d5de0ffb6d8aef9159508542bb2291b2d2  # 2026-10-30 Version 27.1.0-rc.8
+6760a730d1b01d5697fcc48db568b9db58d5afa0  # 2026-10-30 Version 27.1.0-rc.7
+13b8136ceb90164239f56a1bbe76eeb811388946  # 2026-10-30 Version 27.1.0-rc.6
+8df11b1437bae7bf17c83f4fec87797b057eb773  # 2026-10-30 Version 27.1.0-rc.5
+65ce175e29d919830bd7d570cae2e6c5923eb6a9  # 2026-10-30 Version 27.1.0-rc.4
+8e342314ddd3a1f233038207853d872054a8e94b  # 2026-10-30 Version 27.1.0-rc.3
+361eb1f2b87f8107c2dc384fcab333469787dbb7  # 2026-10-30 Version 27.1.0-rc.2

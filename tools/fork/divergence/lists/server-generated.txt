@@ -1,0 +1,9 @@
+# inbuxa-server: files generated from the schema (headed "auto-generated. Do not edit directly.")
+crates/registry/src/schema/enums.rs
+crates/registry/src/schema/enums_impl.rs
+crates/registry/src/schema/properties.rs
+crates/registry/src/schema/properties_impl.rs
+crates/registry/src/schema/structs.rs
+crates/registry/src/schema/structs_impl.rs
+crates/trc/src/event/enums.rs
+crates/trc/src/event/enums_impl.rs
