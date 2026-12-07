@@ -307,4 +307,72 @@ mod pointer_nesting_tests {
         let ptr = JsonPointer::<EmailProperty>::parse("a~1b/c");
         assert_eq!(nesting(&ptr), 1);
     }
+
+    fn deep_key(levels: usize) -> String {
+        let mut key = "a/z".to_string();
+        for _ in 0..levels {
+            key = key.replace('~', "~0").replace('/', "~1") + "/z";
+        }
+        key
+    }
+
+    fn on_worker_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(f)
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    // inbuxa: CalendarEvent and ContactCard keys are parsed by calcard, which
+    // recursed the same way with no limit
+    #[test]
+    fn nested_calendar_and_contact_pointers_are_bounded() {
+        use calcard::{jscalendar::JSCalendarProperty, jscontact::JSContactProperty};
+        use types::id::Id;
+
+        fn calendar(ptr: &JsonPointer<JSCalendarProperty<Id>>) -> usize {
+            match ptr.first() {
+                Some(JsonPointerItem::Key(Key::Property(JSCalendarProperty::Pointer(inner)))) => {
+                    1 + calendar(inner)
+                }
+                _ => 0,
+            }
+        }
+        fn contact(ptr: &JsonPointer<JSContactProperty<Id>>) -> usize {
+            match ptr.first() {
+                Some(JsonPointerItem::Key(Key::Property(JSContactProperty::Pointer(inner)))) => {
+                    1 + contact(inner)
+                }
+                _ => 0,
+            }
+        }
+
+        let key = deep_key(2_000);
+        let depth = on_worker_stack({
+            let key = key.clone();
+            move || calendar(&JsonPointer::parse(&key))
+        });
+        assert!(depth <= 16, "{depth}");
+        let depth = on_worker_stack(move || contact(&JsonPointer::parse(&key)));
+        assert!(depth <= 16, "{depth}");
+
+        // One escaped level still parses as before
+        assert_eq!(calendar(&JsonPointer::parse("a~1b/c")), 1);
+        assert_eq!(contact(&JsonPointer::parse("a~1b/c")), 1);
+    }
+
+    // inbuxa: the same key in a whole CalendarEvent/set request, as the HTTP
+    // handler parses it
+    #[test]
+    fn deep_calendar_key_in_a_request() {
+        let key = deep_key(2_000);
+        let body = format!(
+            r#"{{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:calendars"],"methodCalls":[["CalendarEvent/set",{{"accountId":"a","update":{{"b":{{"{key}":"x"}}}}}},"0"]]}}"#
+        );
+        on_worker_stack(move || {
+            let _ = crate::request::Request::parse(body.as_bytes(), 16, 10_000_000);
+        });
+    }
 }
