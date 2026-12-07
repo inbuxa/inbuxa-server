@@ -57,6 +57,13 @@ async fn main() -> std::io::Result<()> {
     // Build the shared outbound TLS configurations
     utils::http::init_shared_tls_configs();
 
+    // inbuxa: #797: `inbuxa healthcheck` asks the running server's liveness
+    // URL and exits, before any settings are read; the image's HEALTHCHECK
+    // runs it, so the image needs no curl
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        std::process::exit(utils::healthcheck::run().await);
+    }
+
     // Load config and apply macros
     let mut init = Box::pin(BootManager::init()).await;
 

@@ -64,9 +64,11 @@ RUN export DEBIAN_FRONTEND=noninteractive && \
     mkdir /migrate && tar -xzf /migrate.tar.gz -C /migrate
 
 FROM mirror.gcr.io/library/debian:trixie-slim
+# inbuxa: #797: no curl at run time; the health check is built into the
+# server (inbuxa healthcheck). The migrate stage above still uses curl.
 RUN export DEBIAN_FRONTEND=noninteractive && \
     apt-get update && \
-    apt-get install -yq --no-install-recommends ca-certificates curl && \
+    apt-get install -yq --no-install-recommends ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd -r -g 2000 inbuxa && \
     useradd -r -u 2000 -g 2000 -s /usr/sbin/nologin -M inbuxa && \
@@ -91,7 +93,7 @@ ENV INBUXA_HEALTHCHECK_URL=https://127.0.0.1:443/healthz/live
 # takes its place
 ENV INBUXA_LOG_STDOUT=info
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD curl -fsSk -H "X-Forwarded-For: 127.0.0.1" "$INBUXA_HEALTHCHECK_URL" || curl -fsS -H "X-Forwarded-For: 127.0.0.1" http://127.0.0.1:8080/healthz/live || exit 1
+    CMD ["/usr/local/bin/inbuxa", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/inbuxa"]
 CMD ["--config", "/etc/inbuxa/config.json"]
 
