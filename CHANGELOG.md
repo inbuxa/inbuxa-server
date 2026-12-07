@@ -11,6 +11,28 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/changelog-check.py`).
 
+## [2026.12.7.1] - 2026-12-07
+
+2026.12.7 with two fixes. The same fixes are in the 27.1 candidates:
+the first in 27.1-rc.55, the second in 27.1-rc.56.
+
+### Fixed
+- Settings: a setting whose secret is read from a file or environment
+  variable on the server is refused when the server can't read that
+  source, and the error says which source and why. Before, it was saved
+  anyway, and every later settings change was saved but not applied until
+  the source was fixed. A source the setting already had isn't checked
+  again. (#805)
+- JMAP: in calendar event and contact card keys, an escaped "/" is read
+  as a pointer inside a pointer only 8 levels deep. Past that, the text is
+  kept as a plain key, as it already was for other JMAP objects.
+
+### Before you upgrade
+- 2026.12.7 to 2026.12.7.1 rolls like any update, with no store layout
+  step.
+- On a cluster, the settings check runs on the node that takes the change.
+  Make a file or variable available on every node before naming it.
+
 ## [2026.12.7] - 2026-12-07
 
 2026.12.2 with one sign-in change. The same change is in 27.1-rc.54.
