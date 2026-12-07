@@ -15,6 +15,22 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.54] - 2026-12-07
+
+27.1-rc.53 with one sign-in change. The same change is in 2026.12.7.
+
+### Changed
+- Sign-in: every failed sign-in gets the same answer, whatever the
+  reason, in about the same time. What the directory said about it, and
+  any store or directory error behind it, goes to the server log only. An account without a password fails as a wrong
+  password does, so SMTP answers 535 for both. (#794)
+
+### Before you upgrade
+- 27.1-rc.53 to 27.1-rc.54 rolls like any update, with no store layout
+  step.
+- A script or monitor that read why a sign-in failed from the reply the
+  client got finds that in the server log now.
+
 ## [27.1-rc.53] - 2026-12-02
 
 27.1-rc.52 with the rest of the 27.1 freeze review's fixes. Three store
