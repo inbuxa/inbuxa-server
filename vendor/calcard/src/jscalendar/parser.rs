@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: Apache-2.0 OR MIT
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{
@@ -18,7 +20,7 @@ use crate::{
         JSCalendarScheduleAgent, JSCalendarType, JSCalendarValue, JSCalendarVirtualLocationFeature,
     },
 };
-use jmap_tools::{Element, JsonPointer, JsonPointerItem, Key, Value};
+use jmap_tools::{Element, JsonPointerItem, Key, Value};
 use mail_parser::DateTime;
 use std::{borrow::Cow, str::FromStr};
 
@@ -189,10 +191,10 @@ impl<I: JSCalendarId> jmap_tools::Property for JSCalendarProperty<I> {
                     .ok()
                     .map(JSCalendarProperty::RelationValue),
                 JSCalendarProperty::ConvertedProperties => {
-                    JSCalendarProperty::Pointer(JsonPointer::parse(value)).into()
+                    crate::common::parse_nested_pointer(value).map(JSCalendarProperty::Pointer)
                 }
                 JSCalendarProperty::DateTime(_) if value.contains('/') => {
-                    JSCalendarProperty::Pointer(JsonPointer::parse(value)).into()
+                    crate::common::parse_nested_pointer(value).map(JSCalendarProperty::Pointer)
                 }
                 JSCalendarProperty::CalendarIds => match IdReference::parse(value) {
                     IdReference::Value(value) => JSCalendarProperty::IdValue(value).into(),
@@ -202,7 +204,7 @@ impl<I: JSCalendarId> jmap_tools::Property for JSCalendarProperty<I> {
                 _ => JSCalendarProperty::from_str(value).ok(),
             },
             None if value.contains('/') => {
-                JSCalendarProperty::Pointer(JsonPointer::parse(value)).into()
+                crate::common::parse_nested_pointer(value).map(JSCalendarProperty::Pointer)
             }
             _ => JSCalendarProperty::from_str(value).ok(),
         }

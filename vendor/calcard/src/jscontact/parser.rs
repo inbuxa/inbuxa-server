@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: Apache-2.0 OR MIT
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::{
@@ -13,7 +15,7 @@ use crate::{
     },
 };
 use chrono::DateTime;
-use jmap_tools::{Element, JsonPointer, JsonPointerItem, Key, Value};
+use jmap_tools::{Element, JsonPointerItem, Key, Value};
 use std::{borrow::Cow, str::FromStr};
 
 impl<'x, I, B> JSContact<'x, I, B>
@@ -116,7 +118,7 @@ impl<I: JSContactId> jmap_tools::Property for JSContactProperty<I> {
                     .ok()
                     .map(JSContactProperty::SortAsKind),
                 JSContactProperty::ConvertedProperties | JSContactProperty::Localizations => {
-                    JSContactProperty::Pointer(JsonPointer::parse(value)).into()
+                    crate::common::parse_nested_pointer(value).map(JSContactProperty::Pointer)
                 }
                 JSContactProperty::AddressBookIds => match IdReference::parse(value) {
                     IdReference::Value(value) => JSContactProperty::IdValue(value).into(),
@@ -126,7 +128,7 @@ impl<I: JSContactId> jmap_tools::Property for JSContactProperty<I> {
                 _ => JSContactProperty::from_str(value).ok(),
             },
             None if value.contains('/') => {
-                JSContactProperty::Pointer(JsonPointer::parse(value)).into()
+                crate::common::parse_nested_pointer(value).map(JSContactProperty::Pointer)
             }
             _ => JSContactProperty::from_str(value).ok(),
         }
