@@ -15,6 +15,26 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.55] - 2026-12-07
+
+27.1-rc.54 with one settings change.
+
+### Fixed
+- Settings: a setting whose secret is read from a file or environment
+  variable on the server is refused when the server can't read that
+  source: the variable isn't set or is empty, or the file is missing,
+  empty, not a regular file or over 1 MiB. The error says which source
+  and why, and nothing is saved. Before, the setting was saved anyway,
+  and every later settings change was saved but not applied until the
+  source was fixed. A source the setting already had isn't checked again,
+  so other edits to it still save. (#800)
+
+### Before you upgrade
+- 27.1-rc.54 to 27.1-rc.55 rolls like any update, with no store layout
+  step.
+- On a cluster, the check runs on the node that takes the change. Make a
+  file or variable available on every node before naming it.
+
 ## [27.1-rc.54] - 2026-12-07
 
 27.1-rc.53 with one sign-in change. The same change is in 2026.12.7.
