@@ -59,7 +59,7 @@ use registry::{
         },
     },
     types::id::ObjectId,
-    utils::secret::server_secret_sources,
+    utils::secret::{server_secret_refs, server_secret_sources},
 };
 use std::borrow::Cow;
 use store::{
@@ -522,6 +522,33 @@ impl RegistrySet for Server {
                                 SetError::invalid_properties().with_description(format!(
                                     "Only a server administrator can have a secret read from \
                                      the server ({source}). Enter the secret itself."
+                                )),
+                            );
+                            continue 'outer;
+                        }
+                    }
+
+                    // inbuxa: #800: a secret read from a file or environment
+                    // variable this server doesn't have was saved anyway, and
+                    // the object that can't build then kept every later
+                    // settings write from being applied. Refuse a newly named
+                    // source the server can't read; one the object already
+                    // had is left alone, so other edits to it still save.
+                    let previous = match &modification {
+                        Modification::Update { object, .. } => server_secret_refs(&object.inner),
+                        Modification::Create { .. } => Vec::new(),
+                    };
+                    for source in server_secret_refs(&new_object.inner) {
+                        if previous.contains(&source) {
+                            continue;
+                        }
+                        if let Some(reason) = source.unavailable().await {
+                            set.failed(
+                                modification,
+                                SetError::invalid_properties().with_description(format!(
+                                    "The secret can't be read on this server: {reason}. Make \
+                                     the {source} available on every node first, or enter \
+                                     the secret itself."
                                 )),
                             );
                             continue 'outer;
