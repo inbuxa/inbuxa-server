@@ -24,6 +24,51 @@ use std::borrow::Cow;
 /// Every server file and environment variable `object` reads a secret or
 /// other text from, written as `file <path>` or `environment variable <name>`.
 pub fn server_secret_sources(object: &ObjectInner) -> Vec<String> {
+    server_secret_refs(object)
+        .iter()
+        .map(ServerSecretRef::to_string)
+        .collect()
+}
+
+/// inbuxa: a file or environment variable on the server that an object
+/// reads a secret or other text from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerSecretRef {
+    File(String),
+    EnvironmentVariable(String),
+}
+
+impl std::fmt::Display for ServerSecretRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ServerSecretRef::File(path) => write!(f, "file {path}"),
+            ServerSecretRef::EnvironmentVariable(name) => write!(f, "environment variable {name}"),
+        }
+    }
+}
+
+impl ServerSecretRef {
+    /// Why this node can't read the secret, or None when it can. Reads it
+    /// the same way the settings do when they are built.
+    pub async fn unavailable(&self) -> Option<String> {
+        match self {
+            ServerSecretRef::File(path) => SecretKeyFile {
+                file_path: path.clone(),
+            }
+            .secret()
+            .await
+            .err(),
+            ServerSecretRef::EnvironmentVariable(name) => SecretKeyEnvironmentVariable {
+                variable_name: name.clone(),
+            }
+            .secret()
+            .err(),
+        }
+    }
+}
+
+/// inbuxa: the files and environment variables `object` reads from (#800).
+pub fn server_secret_refs(object: &ObjectInner) -> Vec<ServerSecretRef> {
     let mut sources = Vec::new();
     collect_server_secret_sources(
         &Object {
@@ -36,16 +81,18 @@ pub fn server_secret_sources(object: &ObjectInner) -> Vec<String> {
     sources
 }
 
-fn collect_server_secret_sources(value: &JmapValue<'_>, sources: &mut Vec<String>) {
+fn collect_server_secret_sources(value: &JmapValue<'_>, sources: &mut Vec<ServerSecretRef>) {
     match value {
         JmapValue::Object(map) => {
             let field = |property| map.get(&Key::Property(property)).and_then(|v| v.as_str());
             match field(Property::Type).as_deref() {
-                Some("File") => sources
-                    .extend(field(Property::FilePath).map(|path| format!("file {}", path.trim()))),
+                Some("File") => sources.extend(
+                    field(Property::FilePath)
+                        .map(|path| ServerSecretRef::File(path.trim().to_string())),
+                ),
                 Some("EnvironmentVariable") => sources.extend(
                     field(Property::VariableName)
-                        .map(|name| format!("environment variable {}", name.trim())),
+                        .map(|name| ServerSecretRef::EnvironmentVariable(name.trim().to_string())),
                 ),
                 _ => {}
             }
@@ -229,7 +276,7 @@ impl SecretKeyEnvironmentVariable {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SECRET_FILE_SIZE, server_secret_sources};
+    use super::{MAX_SECRET_FILE_SIZE, ServerSecretRef, server_secret_refs, server_secret_sources};
     use crate::schema::prelude::{
         DnsServer, DnsServerCpanel, ObjectInner, SecretKey, SecretKeyEnvironmentVariable,
         SecretKeyFile, SecretKeyValue,
@@ -300,6 +347,50 @@ mod tests {
         if zero.exists() {
             assert!(file(zero).secret().await.is_err());
         }
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // #800: a source the server can't read is reported before it is saved
+    #[tokio::test]
+    async fn unavailable_sources_say_why() {
+        let dir = std::env::temp_dir().join(format!("inbuxa-secret-ref-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = dir.join("ok");
+        std::fs::write(&ok, "s3cret\n").unwrap();
+        let empty = dir.join("empty");
+        std::fs::write(&empty, "\n").unwrap();
+
+        let refs = server_secret_refs(&cpanel(SecretKey::File(file(&ok))));
+        assert_eq!(
+            refs,
+            vec![ServerSecretRef::File(ok.to_string_lossy().into_owned())]
+        );
+        assert_eq!(refs[0].unavailable().await, None);
+
+        let missing = ServerSecretRef::File(dir.join("missing").to_string_lossy().into_owned());
+        assert!(
+            missing
+                .unavailable()
+                .await
+                .unwrap()
+                .contains("Failed to read secret")
+        );
+        let blank = ServerSecretRef::File(empty.to_string_lossy().into_owned());
+        assert!(blank.unavailable().await.unwrap().contains("is empty"));
+
+        // PATH is set for any test run; this name is set nowhere
+        let path = ServerSecretRef::EnvironmentVariable("PATH".to_string());
+        assert_eq!(path.unavailable().await, None);
+        let unset = ServerSecretRef::EnvironmentVariable("INBUXA_TEST_UNSET_800".to_string());
+        assert_eq!(
+            unset.unavailable().await.as_deref(),
+            Some("Environment variable 'INBUXA_TEST_UNSET_800' not found")
+        );
+        assert_eq!(
+            unset.to_string(),
+            "environment variable INBUXA_TEST_UNSET_800"
+        );
 
         std::fs::remove_dir_all(&dir).unwrap();
     }
