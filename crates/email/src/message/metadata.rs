@@ -1450,6 +1450,80 @@ mod tests {
         );
     }
 
+    // inbuxa: multiparts nested in multiparts had no limit, so a message of
+    // half a megabyte made a body structure ten thousand levels deep, built,
+    // serialized and dropped a stack frame per level. Past MAX_NESTED_PARTS a
+    // multipart is read as text.
+    #[test]
+    fn deeply_nested_multiparts_are_bounded() {
+        on_small_stack_in_child(
+            "message::metadata::tests::deeply_nested_multiparts_are_bounded",
+            || {
+                use crate::message::body::ToBodyPart;
+                use jmap_proto::object::email::EmailProperty;
+                use mail_parser::parsers::message::MAX_NESTED_PARTS;
+                use types::blob::BlobId;
+                use utils::chained_bytes::ChainedBytes;
+
+                let levels = 10_000;
+                let mut raw = String::from("From: a@example.org\r\nSubject: deep\r\n");
+                for i in 0..levels {
+                    raw.push_str(&format!(
+                        "Content-Type: multipart/mixed; boundary=b{i}\r\n\r\n--b{i}\r\n"
+                    ));
+                }
+                raw.push_str("Content-Type: text/plain\r\n\r\nx\r\n");
+                for i in (0..levels).rev() {
+                    raw.push_str(&format!("--b{i}--\r\n"));
+                }
+
+                let message = MessageParser::new().parse(raw.as_bytes()).unwrap();
+                let multiparts = message
+                    .parts
+                    .iter()
+                    .filter(|part| matches!(part.body, PartType::Multipart(_)))
+                    .count();
+                assert_eq!(multiparts, MAX_NESTED_PARTS);
+
+                let body = message.parts.to_body_part(
+                    0,
+                    &[
+                        EmailProperty::PartId,
+                        EmailProperty::Type,
+                        EmailProperty::SubParts,
+                    ],
+                    &ChainedBytes::new(raw.as_bytes()),
+                    &BlobId::default(),
+                    0,
+                );
+                drop(body);
+                drop(message);
+
+                // A few levels still parse as before
+                let mut raw = String::from("From: a@example.org\r\n");
+                for i in 0..5 {
+                    raw.push_str(&format!(
+                        "Content-Type: multipart/mixed; boundary=c{i}\r\n\r\n--c{i}\r\n"
+                    ));
+                }
+                raw.push_str("Content-Type: text/plain\r\n\r\nhello\r\n");
+                for i in (0..5).rev() {
+                    raw.push_str(&format!("--c{i}--\r\n"));
+                }
+                let message = MessageParser::new().parse(raw.as_bytes()).unwrap();
+                assert_eq!(
+                    message
+                        .parts
+                        .iter()
+                        .filter(|part| matches!(part.body, PartType::Multipart(_)))
+                        .count(),
+                    5
+                );
+                assert_eq!(message.body_text(0).as_deref(), Some("hello"));
+            },
+        );
+    }
+
     // inbuxa: every header field of every part, nested messages included
     fn header_fields(message: &Message<'_>) -> usize {
         let mut total = 0;

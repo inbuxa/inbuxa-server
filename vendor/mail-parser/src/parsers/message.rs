@@ -41,6 +41,15 @@ pub const MAX_HEADERS_PER_MESSAGE: usize = 262_144;
 // longer boundary is read as text, as one whose boundary isn't found.
 pub const MAX_BOUNDARY_LEN: usize = 256;
 
+// inbuxa: the most multipart and message parts open around a part. A
+// multipart nested in a multipart has no other limit, and a message of half
+// a megabyte can nest ten thousand of them; the trees built from it for IMAP
+// BODYSTRUCTURE and JMAP bodyStructure are serialized and dropped a stack
+// frame per level, which left little of a 2 MiB worker stack. Real mail
+// nests a handful deep. A multipart deeper than this is read as text, as
+// one whose boundary isn't found.
+pub const MAX_NESTED_PARTS: usize = 100;
+
 #[derive(Debug, PartialEq, Default)]
 enum MimeType {
     MultipartMixed,
@@ -202,7 +211,10 @@ impl MessageParser {
             let (is_multipart, mut is_inline, mut is_text, mut mime_type) =
                 mime_type(content_type, &state.mime_type);
 
-            if is_multipart
+            if is_multipart && state_stack.len() >= MAX_NESTED_PARTS {
+                mime_type = MimeType::TextOther;
+                is_text = true;
+            } else if is_multipart
                 && let Some(mime_boundary) = content_type
                     .and_then(|f| f.attribute("boundary"))
                     .filter(|boundary| boundary.len() <= MAX_BOUNDARY_LEN)
