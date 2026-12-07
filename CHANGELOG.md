@@ -15,6 +15,18 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.57] - 2026-12-07
+
+27.1-rc.56 with one mail parsing change.
+
+### Changed
+- Mail parsing: a multipart nested more than 100 parts deep is read as
+  text, as one whose boundary isn't found. (#818)
+
+### Before you upgrade
+- 27.1-rc.56 to 27.1-rc.57 rolls like any update, with no store layout
+  step.
+
 ## [27.1-rc.56] - 2026-12-07
 
 27.1-rc.55 with two fixes.
