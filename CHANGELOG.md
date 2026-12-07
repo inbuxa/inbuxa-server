@@ -15,6 +15,23 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.56] - 2026-12-07
+
+27.1-rc.55 with two fixes.
+
+### Fixed
+- Queue: a delivery that stops on an internal error gives its queue slot
+  back, and the message is tried again once its lock expires. Before, each
+  such delivery kept its slot until the server restarted, and enough of
+  them stopped the queue. (#808)
+- JMAP: in calendar event and contact card keys, an escaped "/" is read
+  as a pointer inside a pointer only 8 levels deep. Past that, the text is
+  kept as a plain key, as it already was for other JMAP objects. (#809)
+
+### Before you upgrade
+- 27.1-rc.55 to 27.1-rc.56 rolls like any update, with no store layout
+  step.
+
 ## [27.1-rc.55] - 2026-12-07
 
 27.1-rc.54 with one settings change.
