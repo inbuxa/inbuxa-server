@@ -49,116 +49,156 @@ use trc::{DaneEvent, DeliveryEvent, MtaStsEvent, ServerEvent, TlsRptEvent};
 impl QueuedMessage {
     pub fn try_deliver(self, server: Server) {
         tokio::spawn(async move {
-            // Lock queue event
             let queue_id = self.queue_id;
-            let status = if server.try_lock_event(queue_id, self.queue_name).await {
-                if let Some(mut message) = server.read_message(queue_id, self.queue_name).await {
-                    // Generate span id
-                    message.span_id = server.inner.data.span_id_gen.generate();
-                    let span_id = message.span_id;
+            let queue_name = self.queue_name;
+            let manager = server.clone();
 
-                    // inbuxa: the subject for delivery history (#228), read
-                    // only when history is kept; a fresh message comes from
-                    // this node's blob cache, and delivery reads it anyway
-                    let subject = if !server.tracing_store().is_none() {
-                        server
-                            .get_message_blob(message.message.blob_hash.as_slice(), 0..usize::MAX)
-                            .await
-                            .ok()
-                            .flatten()
-                            .and_then(|blob| crate::queue::message_subject(&blob))
-                    } else {
-                        None
-                    };
+            // inbuxa: the delivery runs in a task of its own, so a panic in it
+            // (a message the parser, a Sieve script or a remote reply trips
+            // over) still reaches the queue manager below. Before, the panic
+            // ended this task before WorkerDone, so the queue kept the slot in
+            // use and the message locked for a year: each such message took
+            // one of the queue's slots for good, and enough of them stopped
+            // the queue until a restart.
+            let delivery = tokio::spawn(async move {
+                // Lock queue event
+                let queue_id = self.queue_id;
+                if server.try_lock_event(queue_id, self.queue_name).await {
+                    if let Some(mut message) = server.read_message(queue_id, self.queue_name).await
+                    {
+                        // Generate span id
+                        message.span_id = server.inner.data.span_id_gen.generate();
+                        let span_id = message.span_id;
 
-                    trc::event!(
-                        Delivery(DeliveryEvent::AttemptStart),
-                        SpanId = message.span_id,
-                        QueueId = message.queue_id,
-                        QueueName = message.queue_name.to_string(),
-                        From = if !message.message.return_path.is_empty() {
-                            trc::Value::String(message.message.return_path.as_ref().into())
+                        // inbuxa: the subject for delivery history (#228), read
+                        // only when history is kept; a fresh message comes from
+                        // this node's blob cache, and delivery reads it anyway
+                        let subject = if !server.tracing_store().is_none() {
+                            server
+                                .get_message_blob(
+                                    message.message.blob_hash.as_slice(),
+                                    0..usize::MAX,
+                                )
+                                .await
+                                .ok()
+                                .flatten()
+                                .and_then(|blob| crate::queue::message_subject(&blob))
                         } else {
-                            trc::Value::String("<>".into())
-                        },
-                        To = message
-                            .message
-                            .recipients
-                            .iter()
-                            .filter_map(|r| {
-                                if matches!(
-                                    r.status,
-                                    Status::Scheduled | Status::TemporaryFailure(_)
-                                ) && r.queue == message.queue_name
-                                {
-                                    Some(trc::Value::String(r.address().into()))
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect::<Vec<_>>(),
-                        Size = message.message.size,
-                        Total = message.message.recipients.len(),
-                    );
-                    // inbuxa: inbuxa-admin #228
-                    if let Some(subject) = subject {
+                            None
+                        };
+
                         trc::event!(
-                            Queue(trc::QueueEvent::MessageSubject),
-                            SpanId = span_id,
+                            Delivery(DeliveryEvent::AttemptStart),
+                            SpanId = message.span_id,
                             QueueId = message.queue_id,
-                            Subject = subject,
+                            QueueName = message.queue_name.to_string(),
+                            From = if !message.message.return_path.is_empty() {
+                                trc::Value::String(message.message.return_path.as_ref().into())
+                            } else {
+                                trc::Value::String("<>".into())
+                            },
+                            To = message
+                                .message
+                                .recipients
+                                .iter()
+                                .filter_map(|r| {
+                                    if matches!(
+                                        r.status,
+                                        Status::Scheduled | Status::TemporaryFailure(_)
+                                    ) && r.queue == message.queue_name
+                                    {
+                                        Some(trc::Value::String(r.address().into()))
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect::<Vec<_>>(),
+                            Size = message.message.size,
+                            Total = message.message.recipients.len(),
                         );
+                        // inbuxa: inbuxa-admin #228
+                        if let Some(subject) = subject {
+                            trc::event!(
+                                Queue(trc::QueueEvent::MessageSubject),
+                                SpanId = span_id,
+                                QueueId = message.queue_id,
+                                Subject = subject,
+                            );
+                        }
+
+                        // Attempt delivery
+                        let start_time = Instant::now();
+                        let queue_event =
+                            Box::pin(self.deliver_task(server.clone(), message)).await;
+
+                        trc::event!(
+                            Delivery(DeliveryEvent::AttemptEnd),
+                            SpanId = span_id,
+                            Elapsed = start_time.elapsed(),
+                        );
+
+                        // Unlock event
+                        server.unlock_event(queue_id, self.queue_name).await;
+
+                        queue_event
+                    } else {
+                        // Message no longer exists, delete queue event.
+                        let mut batch = BatchBuilder::new();
+                        batch.clear(ValueClass::Queue(QueueClass::MessageEvent(
+                            store::write::QueueEvent {
+                                due: self.due,
+                                queue_id: self.queue_id,
+                                queue_name: self.queue_name.into_inner(),
+                            },
+                        )));
+
+                        if let Err(err) = server.store().write(batch.build_all()).await {
+                            trc::error!(
+                                err.details("Failed to delete queue event.")
+                                    .caused_by(trc::location!())
+                            );
+                        }
+
+                        // Unlock event
+                        server.unlock_event(queue_id, self.queue_name).await;
+
+                        QueueEventStatus::Completed
                     }
-
-                    // Attempt delivery
-                    let start_time = Instant::now();
-                    let queue_event = Box::pin(self.deliver_task(server.clone(), message)).await;
-
-                    trc::event!(
-                        Delivery(DeliveryEvent::AttemptEnd),
-                        SpanId = span_id,
-                        Elapsed = start_time.elapsed(),
-                    );
-
-                    // Unlock event
-                    server.unlock_event(queue_id, self.queue_name).await;
-
-                    queue_event
                 } else {
-                    // Message no longer exists, delete queue event.
-                    let mut batch = BatchBuilder::new();
-                    batch.clear(ValueClass::Queue(QueueClass::MessageEvent(
-                        store::write::QueueEvent {
-                            due: self.due,
-                            queue_id: self.queue_id,
-                            queue_name: self.queue_name.into_inner(),
-                        },
-                    )));
-
-                    if let Err(err) = server.store().write(batch.build_all()).await {
-                        trc::error!(
-                            err.details("Failed to delete queue event.")
-                                .caused_by(trc::location!())
-                        );
-                    }
-
-                    // Unlock event
-                    server.unlock_event(queue_id, self.queue_name).await;
-
-                    QueueEventStatus::Completed
+                    QueueEventStatus::Locked
                 }
-            } else {
-                QueueEventStatus::Locked
+            });
+
+            let status = match delivery.await {
+                Ok(status) => status,
+                Err(err) => {
+                    // The event stays locked in the store, so the message is
+                    // tried again, here or on another node, once that lock
+                    // expires: not at once, which could repeat the panic in a
+                    // loop.
+                    trc::event!(
+                        Server(ServerEvent::ThreadError),
+                        QueueId = queue_id,
+                        QueueName = queue_name.to_string(),
+                        Reason = if err.is_panic() {
+                            "Delivery task panicked."
+                        } else {
+                            "Delivery task was cancelled."
+                        },
+                        CausedBy = trc::location!(),
+                    );
+                    QueueEventStatus::Locked
+                }
             };
 
             // Notify queue manager
-            if server
+            if manager
                 .inner
                 .ipc
                 .queue_tx
                 .send(QueueEvent::WorkerDone {
                     queue_id,
-                    queue_name: self.queue_name,
+                    queue_name,
                     status,
                 })
                 .await
@@ -175,6 +215,18 @@ impl QueuedMessage {
 
     #[allow(clippy::type_complexity)]
     async fn deliver_task(self, server: Server, mut message: MessageWrapper) -> QueueEventStatus {
+        // inbuxa: tests only: a delivery that panics, for the queue's
+        // containment of one (tests/src/smtp/queue/panic.rs)
+        #[cfg(feature = "test_mode")]
+        if message
+            .message
+            .recipients
+            .iter()
+            .any(|rcpt| rcpt.address() == "delivery-panic@foobar.org")
+        {
+            panic!("test: a delivery that panics");
+        }
+
         // Check that the message still has recipients to be delivered
         let has_pending_delivery = message.has_pending_delivery();
         let span_id = message.span_id;
