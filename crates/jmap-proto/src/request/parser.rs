@@ -1683,4 +1683,33 @@ mod tests {
             super::RequestMethod::Echo(_)
         ));
     }
+
+    // inbuxa: deeply nested input parses on a small thread stack.
+    fn nested_private_key(layers: usize) -> String {
+        let mut nested = "1".to_string();
+        for _ in 0..layers {
+            let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+                .replace('\\', "\\u005c")
+                .replace('"', "\\u0022");
+            nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+        }
+        nested
+    }
+
+    #[test]
+    fn nested_private_key_parses() {
+        let payload = nested_private_key(60);
+        let request = format!(
+            r#"{{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{{"x":{payload}}},"c1"]]}}"#
+        );
+        std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || {
+                let _ = serde_json::from_slice::<serde_json::Value>(payload.as_bytes());
+                let _ = Request::parse(request.as_bytes(), 10, 1 << 20);
+            })
+            .unwrap()
+            .join()
+            .expect("parsing must finish on a 2 MiB stack");
+    }
 }
