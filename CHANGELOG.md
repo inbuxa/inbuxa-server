@@ -15,6 +15,20 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.59] - 2026-12-08
+
+27.1-rc.58 with one HTTP fix.
+
+### Fixed
+- HTTP: a server's root goes to the webmail, or the console when there is
+  no webmail, instead of redirecting to /account, which was a 404. A
+  redirect the operator sets still wins; a stored /account with nothing
+  behind it counts as unset. (#823)
+
+### Before you upgrade
+- 27.1-rc.57 or 27.1-rc.58 to 27.1-rc.59 rolls like any update, with no
+  store layout step.
+
 ## [27.1-rc.58] - 2026-12-08
 
 27.1-rc.57 with one LDAP fix.
