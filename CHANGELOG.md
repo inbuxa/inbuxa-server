@@ -15,6 +15,19 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.58] - 2026-12-08
+
+27.1-rc.57 with one LDAP fix.
+
+### Fixed
+- LDAP: a filter whose matching rule's name begins with dn, such as
+  `(entryDN:dnSubtreeMatch:=...)`, parses instead of failing with a filter
+  parse error. (#820)
+
+### Before you upgrade
+- 27.1-rc.57 to 27.1-rc.58 rolls like any update, with no store layout
+  step.
+
 ## [27.1-rc.57] - 2026-12-07
 
 27.1-rc.56 with one mail parsing change.
