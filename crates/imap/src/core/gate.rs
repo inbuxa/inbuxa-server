@@ -99,7 +99,7 @@ mod tests {
         assert!(is_blocked(&gate, OpKind::Read).await);
         assert!(is_blocked(&gate, OpKind::Write).await);
         drop(write);
-        gate.acquire(OpKind::Read).await;
+        drop(gate.acquire(OpKind::Read).await);
     }
 
     // Drives the gate the way the session loop does: permits are taken in

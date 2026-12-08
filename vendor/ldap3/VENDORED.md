@@ -22,7 +22,9 @@ Every changed file carries a Coffey Labs notice in its header.
   whose name begins with "dn" (`dnSubtreeMatch`, `dnOneLevelMatch`) for the
   flag, and the filter failed to parse (#820). Three tests cover the rule
   with and without an attribute and with the flag.
+- `src/ldap.rs`: `std::i32::MAX` becomes `i32::MAX`. The old path is
+  deprecated and was the build's only warning from this crate. Same value.
 
-The same change is offered upstream (https://github.com/inejge/ldap3/pull/165);
+The filter change is offered upstream (https://github.com/inejge/ldap3/pull/165);
 when a release carries it, this copy
 goes and the published crate comes back.

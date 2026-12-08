@@ -55,7 +55,7 @@ impl AtomicGauge {
     pub fn subtract(&self, value: u64) {
         let _ = self
             .value
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 Some(current.saturating_sub(value))
             });
     }
