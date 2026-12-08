@@ -21729,7 +21729,7 @@ impl Default for Http {
             use_permissive_cors: false,
             response_headers: Default::default(),
             use_x_forwarded: false,
-            redirect_root: Some("/account".to_string()),
+            redirect_root: None,
         }
     }
 }
