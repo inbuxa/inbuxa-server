@@ -116,6 +116,7 @@ sieve-rs = { path = "vendor/sieve-rs" }
 calcard = { path = "vendor/calcard" }
 mail-parser = { path = "vendor/mail-parser" }
 mail-auth = { path = "vendor/mail-auth" }
+ldap3 = { path = "vendor/ldap3" }
 hickory-proto = { path = "vendor/hickory-dns/hickory-proto" }
 hickory-net = { path = "vendor/hickory-dns/hickory-net" }
 hickory-resolver = { path = "vendor/hickory-dns/hickory-resolver" }

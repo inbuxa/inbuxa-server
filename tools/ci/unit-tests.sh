@@ -69,7 +69,7 @@ done < <(grep '"reason":"compiler-artifact"' "$json")
 # are patched in as the server's Cargo.toml does. Only the crates whose own
 # tests guard changes of ours run; see each crate's VENDORED.md.
 root=$(pwd)
-vendored_patches=(calcard sieve-rs mail-parser mail-auth)
+vendored_patches=(calcard sieve-rs mail-parser mail-auth ldap3)
 run_vendored() {
     local crate=$1
     shift
@@ -94,6 +94,10 @@ run_vendored calcard \
     --skip convert_jscalendar --skip convert_jscontact --skip remove_component_ids
 # sieve-rs: test_suite and parse_rfc read upstream's tests/, not kept
 run_vendored sieve-rs --skip tests::test_suite --skip compiler::tests::parse_rfc
+
+# ldap3: the filter parser's tests (the crate's other tests need a live
+# directory server)
+run_vendored ldap3 filter::
 
 # The coordinator's NATS backend is optional and off in the build above.
 echo "==> coordinator (nats)"
