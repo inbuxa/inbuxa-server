@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: Ivan Nejgebauer <https://github.com/inejge/ldap3>
+//
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Modified by Coffey Labs in 2026 for INBUXA.
+
 use std::collections::HashSet;
 use std::hash::Hash;
 #[cfg(feature = "gssapi")]
@@ -157,7 +163,7 @@ impl Ldap {
         let last_ldap_id = msgmap.0;
         let mut next_ldap_id = last_ldap_id;
         loop {
-            if next_ldap_id == std::i32::MAX {
+            if next_ldap_id == i32::MAX {
                 next_ldap_id = 1;
             } else {
                 next_ldap_id += 1;
