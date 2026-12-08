@@ -37,6 +37,9 @@
 ## Testing
 
 <!--
+  The tests this adds: new behaviour needs them, and a bug fix needs one that
+  fails without the fix (CONTRIBUTING.md, "Tests for new work").
+
   What you ran. `cargo test -p tests` covers what needs nothing but a store;
   say so if you ran any of the `#[ignore]`d suites from
   docs/spec/container-tests.md, and which.
