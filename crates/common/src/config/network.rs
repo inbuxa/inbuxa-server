@@ -483,19 +483,40 @@ impl Http {
         #[cfg(not(feature = "dev_mode"))]
         let use_permissive_cors = http.use_permissive_cors || bp.registry.is_recovery_mode();
 
+        let stored_front_ends = inbuxa_features::security::front_ends::get(&bp.data_store)
+            .await
+            .unwrap_or_default();
+
         // inbuxa: otherwise only the front ends' origins get cross-origin
         // access, echoed per request (contract C-14)
         let cors_origins = if use_permissive_cors {
             Vec::new()
         } else {
-            let stored = inbuxa_features::security::front_ends::get(&bp.data_store)
-                .await
-                .unwrap_or_default();
-            crate::manager::first_party::front_end_origins(&stored)
+            crate::manager::first_party::front_end_origins(&stored_front_ends)
                 .into_iter()
                 .filter_map(|origin| hyper::header::HeaderValue::from_str(&origin).ok())
                 .collect()
         };
+
+        // inbuxa: where the root sends a visitor (#823)
+        let account_served = bp
+            .list_infallible::<structs::Application>()
+            .await
+            .iter()
+            .any(|app| {
+                app.object.enabled
+                    && app
+                        .object
+                        .url_prefix
+                        .iter()
+                        .any(|prefix| prefix.trim_matches('/') == "account")
+            });
+        let redirect_root = root_redirect(
+            http.redirect_root.as_deref(),
+            account_served,
+            &crate::manager::first_party::root_redirect_candidates(&stored_front_ends),
+            server_name,
+        );
 
         // inbuxa: outside DAV, HTTP sign-in is a token unless the operator
         // says otherwise (contract C-23). The integration suites sign in with
@@ -661,10 +682,54 @@ impl Http {
             use_forwarded,
             trusted_proxies,
             forwarded_header,
-            redirect_root: http.redirect_root,
+            redirect_root,
             basic_auth_everywhere,
         }
     }
+}
+
+/// inbuxa: where `/` sends a visitor (#823). The operator's redirect when one
+/// is set; otherwise the first front end the server knows (the webmail, then
+/// the console) that isn't on this server's own host, where it would lead back
+/// to this same root. `/account` was upstream's default, where the web
+/// interface it served itself lived; with no application on that prefix it
+/// leads to a 404, so a stored one counts as unset.
+fn root_redirect(
+    configured: Option<&str>,
+    account_served: bool,
+    front_ends: &[String],
+    server_name: &str,
+) -> Option<String> {
+    match configured.map(str::trim) {
+        Some(url) if url.is_empty() => {}
+        Some(url) if url.trim_end_matches('/') == "/account" && !account_served => {}
+        Some(url) => return Some(url.to_string()),
+        None => {}
+    }
+    front_ends
+        .iter()
+        .map(|url| url.trim())
+        .find(|url| {
+            url_host(url).is_some_and(|host| !host.eq_ignore_ascii_case(server_name.trim()))
+        })
+        .map(str::to_string)
+}
+
+/// The host of an absolute http(s) URL, without port or brackets.
+fn url_host(url: &str) -> Option<&str> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split_once(']')?.0
+    } else {
+        authority.split(':').next()?
+    };
+    (!host.is_empty()).then_some(host)
 }
 
 /// inbuxa: the forwarding header a trusted proxy writes.
@@ -802,7 +867,100 @@ impl Default for ClusterRoles {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_env_bool;
+    use super::{parse_env_bool, root_redirect, url_host};
+
+    fn urls(list: &[&str]) -> Vec<String> {
+        list.iter().map(|url| url.to_string()).collect()
+    }
+
+    #[test]
+    fn root_redirect_prefers_the_operators() {
+        let front = urls(&["https://webmail.example.org", "https://admin.example.org"]);
+        assert_eq!(
+            root_redirect(
+                Some("https://www.example.org/impressum"),
+                false,
+                &front,
+                "mail.example.org"
+            ),
+            Some("https://www.example.org/impressum".to_string())
+        );
+    }
+
+    #[test]
+    fn root_redirect_falls_back_to_the_webmail_then_the_console() {
+        let both = urls(&["https://webmail.example.org", "https://admin.example.org"]);
+        let console = urls(&["https://admin.example.org"]);
+        for unset in [None, Some(""), Some("  ")] {
+            assert_eq!(
+                root_redirect(unset, false, &both, "mail.example.org"),
+                Some("https://webmail.example.org".to_string())
+            );
+            assert_eq!(
+                root_redirect(unset, false, &console, "mail.example.org"),
+                Some("https://admin.example.org".to_string())
+            );
+            assert_eq!(root_redirect(unset, false, &[], "mail.example.org"), None);
+        }
+    }
+
+    #[test]
+    fn root_redirect_treats_the_old_account_default_as_unset() {
+        let front = urls(&["https://webmail.example.org"]);
+        for old in ["/account", "/account/"] {
+            assert_eq!(
+                root_redirect(Some(old), false, &front, "mail.example.org"),
+                Some("https://webmail.example.org".to_string())
+            );
+            assert_eq!(
+                root_redirect(Some(old), false, &[], "mail.example.org"),
+                None
+            );
+            // An application serves /account: it stays.
+            assert_eq!(
+                root_redirect(Some(old), true, &front, "mail.example.org"),
+                Some(old.to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn root_redirect_skips_a_front_end_on_this_host() {
+        let front = urls(&[
+            "https://mail.example.org/webmail",
+            "https://admin.example.org",
+        ]);
+        assert_eq!(
+            root_redirect(None, false, &front, "MAIL.example.org"),
+            Some("https://admin.example.org".to_string())
+        );
+        assert_eq!(
+            root_redirect(
+                None,
+                false,
+                &urls(&["https://mail.example.org:8443"]),
+                "mail.example.org"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn url_hosts() {
+        assert_eq!(
+            url_host("https://webmail.example.org"),
+            Some("webmail.example.org")
+        );
+        assert_eq!(
+            url_host("https://webmail.example.org:8443/x?y#z"),
+            Some("webmail.example.org")
+        );
+        assert_eq!(url_host("http://[2001:db8::1]:8080/"), Some("2001:db8::1"));
+        assert_eq!(url_host("https://user@host.example"), Some("host.example"));
+        assert_eq!(url_host("/account"), None);
+        assert_eq!(url_host("ftp://x"), None);
+        assert_eq!(url_host("https://"), None);
+    }
 
     #[test]
     fn env_bool() {

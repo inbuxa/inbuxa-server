@@ -306,6 +306,18 @@ fn env(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// Where the server's root sends a visitor when no redirect is set (#823): the
+/// webmail, or the console when there is no webmail, from the environment or
+/// `inbuxa:FrontEnds`, in that order.
+pub fn root_redirect_candidates(stored: &FrontEnds) -> Vec<String> {
+    env("WEBMAIL_URL")
+        .into_iter()
+        .chain(stored.webmail_url.clone())
+        .chain(env("ADMIN_URL"))
+        .chain(stored.admin_url.clone())
+        .collect()
+}
+
 /// Registers the first-party clients: at every start, and again whenever
 /// `inbuxa:FrontEnds` is set.
 pub async fn ensure_first_party_clients(bp: &mut Bootstrap) -> trc::Result<()> {
