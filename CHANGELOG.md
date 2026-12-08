@@ -15,6 +15,20 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.60] - 2026-12-08
+
+27.1-rc.59 with one dependency update. This is the last 27.1 release
+candidate: 27.1.0 follows in January, and until then only security and
+data-loss fixes go in.
+
+### Changed
+- Dependencies: serde_json 1.0.157, without its raw_value feature, which
+  nothing used. (#826)
+
+### Before you upgrade
+- 27.1-rc.59 to 27.1-rc.60 rolls like any update, with no store layout
+  step.
+
 ## [27.1-rc.59] - 2026-12-08
 
 27.1-rc.58 with one HTTP fix.
