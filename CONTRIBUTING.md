@@ -40,9 +40,8 @@ Branches are deleted on merge. Repository administrators can bypass the rule,
 which exists so the maintainer can correct the tree quickly, not so that the
 ordinary path can be skipped; use it for an emergency, not for convenience.
 
-Releases are cut weekly from `main` by `.github/workflows/release.yml`, on
-Monday morning UTC, and nothing is released on a quiet week. That is the reason
-the rule matters: whatever is on `main` when the run starts is what ships, so
+Releases are cut from `main`. That is the reason the rule matters: whatever is
+on `main` when a release starts is what ships, so
 `main` is expected to be releasable at all times rather than at the end of a
 piece of work. A change that is not finished should be behind something that
 defaults to off, or it should not be on `main` yet.
@@ -80,6 +79,18 @@ Coffey Labs" line in place. New files carry:
 If you bring in code from another project, it stays under its own licence and
 its notice goes in `THIRD-PARTY.md`. `tools/fork/strip.py` reports any file
 that is missing from there on every import.
+
+## Tests for new work
+
+New functionality comes with tests for it, in the same pull request. A bug fix
+comes with a test that fails without the fix, wherever the bug can be
+reproduced in one. If part of a change can't be tested automatically, because
+it needs a real outside service for instance, say in the pull request what you
+ran instead.
+
+Unit tests sit next to the code in `#[cfg(test)]` modules. Anything that needs
+a running server belongs in the `tests` crate. A pull request that adds
+behaviour without tests is asked for them before it merges.
 
 ## Running the tests
 
