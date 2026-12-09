@@ -15,6 +15,41 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.61] - 2026-12-09
+
+27.1-rc.60 with one security fix. 27.1.0 follows in January, and until
+then only security and data-loss fixes go in.
+
+### Security
+- CalDAV/CardDAV: a calendar-multiget or addressbook-multiget report
+  returned a resource once for every href that named it, so a signed-in
+  user could make the server build a response of hundreds of megabytes
+  with one small request. Each resource now comes back once, however many
+  times or spellings its href is listed in. (#836)
+
+### Changed
+- Build: the last three compiler warnings are fixed, with no change in
+  behavior. (#832)
+
+### Before you upgrade
+- 27.1-rc.60 to 27.1-rc.61 rolls like any update, with no store layout
+  step.
+
+## [2026.12.9] - 2026-12-09
+
+2026.12.8 with one security fix, the same as in 27.1-rc.61.
+
+### Security
+- CalDAV/CardDAV: a calendar-multiget or addressbook-multiget report
+  returned a resource once for every href that named it, so a signed-in
+  user could make the server build a response of hundreds of megabytes
+  with one small request. Each resource now comes back once, however many
+  times or spellings its href is listed in. (#837)
+
+### Before you upgrade
+- 2026.12.8 to 2026.12.9 rolls like any update, with no store layout
+  step.
+
 ## [27.1-rc.60] - 2026-12-08
 
 27.1-rc.59 with one dependency update. This is the last 27.1 release
@@ -27,6 +62,18 @@ data-loss fixes go in.
 
 ### Before you upgrade
 - 27.1-rc.59 to 27.1-rc.60 rolls like any update, with no store layout
+  step.
+
+## [2026.12.8] - 2026-12-08
+
+2026.12.7.1 with one dependency update, the same as in 27.1-rc.60.
+
+### Changed
+- Dependencies: serde_json 1.0.157, without its raw_value feature, which
+  nothing used. (#827)
+
+### Before you upgrade
+- 2026.12.7.1 to 2026.12.8 rolls like any update, with no store layout
   step.
 
 ## [27.1-rc.59] - 2026-12-08
@@ -117,6 +164,44 @@ data-loss fixes go in.
 
 ### Before you upgrade
 - 27.1-rc.53 to 27.1-rc.54 rolls like any update, with no store layout
+  step.
+- A script or monitor that read why a sign-in failed from the reply the
+  client got finds that in the server log now.
+
+## [2026.12.7.1] - 2026-12-07
+
+2026.12.7 with two fixes. The same fixes are in the 27.1 candidates:
+the first in 27.1-rc.55, the second in 27.1-rc.56.
+
+### Fixed
+- Settings: a setting whose secret is read from a file or environment
+  variable on the server is refused when the server can't read that
+  source, and the error says which source and why. Before, it was saved
+  anyway, and every later settings change was saved but not applied until
+  the source was fixed. A source the setting already had isn't checked
+  again. (#805)
+- JMAP: in calendar event and contact card keys, an escaped "/" is read
+  as a pointer inside a pointer only 8 levels deep. Past that, the text is
+  kept as a plain key, as it already was for other JMAP objects.
+
+### Before you upgrade
+- 2026.12.7 to 2026.12.7.1 rolls like any update, with no store layout
+  step.
+- On a cluster, the settings check runs on the node that takes the change.
+  Make a file or variable available on every node before naming it.
+
+## [2026.12.7] - 2026-12-07
+
+2026.12.2 with one sign-in change. The same change is in 27.1-rc.54.
+
+### Changed
+- Sign-in: every failed sign-in gets the same answer, whatever the
+  reason, in about the same time. What the directory said about it, and
+  any store or directory error behind it, goes to the server log only. An account without a password fails as a wrong
+  password does, so SMTP answers 535 for both. (#795)
+
+### Before you upgrade
+- 2026.12.2 to 2026.12.7 rolls like any update, with no store layout
   step.
 - A script or monitor that read why a sign-in failed from the reply the
   client got finds that in the server log now.
