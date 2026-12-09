@@ -97,7 +97,9 @@ impl<T: SessionStream> SessionData<T> {
             return Ok(None);
         }
 
-        let shared_mailbox_ids = if access_token.is_member(account_id) {
+        // inbuxa: #186: an Impersonate holder in an account that shared with
+        // them lists what was shared, like any other sharee, not every folder.
+        let shared_mailbox_ids = if access_token.reads_as_owner(account_id) {
             None
         } else {
             cache.shared_mailboxes(access_token, Acl::Read).into()
