@@ -10,8 +10,10 @@
 
 use crate::utils::{
     account::Account,
+    imap::{AssertResult, Type},
     server::{TestServer, TestServerBuilder},
 };
+use imap_proto::ResponseType;
 use inbuxa_features::audit::{EntryId, log};
 use registry::{
     schema::{
@@ -325,6 +327,15 @@ pub async fn test(test: &mut TestServer) {
     assert_eq!(list[0]["id"], inbox.as_str(), "test 3c");
     assert_eq!(list[0]["myRights"]["mayReadItems"], true, "test 3c");
     assert_eq!(list[0]["myRights"]["mayDelete"], false, "test 3c");
+
+    // Test 3c over IMAP: the administrator's folder list shows the one folder
+    // shared with them, not every folder of the sharing account.
+    let mut imap = admin.imap_client().await;
+    imap.send("LIST \"\" \"*\"").await;
+    imap.assert_read(Type::Tagged, ResponseType::Ok)
+        .await
+        .assert_contains("Shared Folders/auditshare@example.org/INBOX")
+        .assert_count("Shared Folders/auditshare@example.org/", 1);
 
     // AU-9: a plain user can't read the audit log
     let plain = Account::new(
@@ -759,6 +770,12 @@ pub async fn audit_log_tests() {
     let mut test = TestServerBuilder::new("audit_log_tests")
         .await
         .with_default_listeners()
+        .await
+        // inbuxa: test 3c signs in over IMAP without TLS
+        .with_object(registry::schema::structs::Imap {
+            allow_plain_text_auth: true,
+            ..Default::default()
+        })
         .await
         .build()
         .await;
