@@ -69,7 +69,7 @@ use store::{
     write::{AlignedBytes, Archive},
 };
 use store::{
-    ahash::AHashMap,
+    ahash::{AHashMap, AHashSet},
     query::log::{Change, Query},
     roaring::RoaringBitmap,
 };
@@ -1578,6 +1578,10 @@ async fn multiget(
     let mut paths = Vec::with_capacity(hrefs.len() * 2);
     let mut shared_folders_by_account: AHashMap<u32, Arc<RoaringBitmap>> =
         AHashMap::with_capacity(3);
+    // inbuxa: each resource is returned once, however many times or spellings
+    // its href is listed in. Otherwise one small request naming a large event
+    // or card many times builds a response of hundreds of megabytes.
+    let mut seen: AHashSet<(u32, u32)> = AHashSet::with_capacity(hrefs.len());
 
     for item in hrefs {
         let resource = match server
@@ -1627,11 +1631,13 @@ async fn multiget(
                     .as_ref()
                     .is_none_or(|docs| docs.contains(resource.parent_id().unwrap()))
                 {
-                    paths.push(PropFindItem::new(
-                        resources.format_resource(resource),
-                        account_id,
-                        resource,
-                    ));
+                    if seen.insert((account_id, resource.document_id())) {
+                        paths.push(PropFindItem::new(
+                            resources.format_resource(resource),
+                            account_id,
+                            resource,
+                        ));
+                    }
                 } else {
                     response.add_response(
                         Response::new_status([item], StatusCode::FORBIDDEN)
