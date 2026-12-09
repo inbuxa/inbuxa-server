@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::utils::{server::TestServer, webdav::GenerateTestDavResource};
@@ -34,6 +36,32 @@ pub async fn test(test: &TestServer) {
                 .to_string();
             paths.push((path, etag, contents));
         }
+
+        // inbuxa: a resource listed many times, or under another spelling of
+        // its href, comes back once
+        let collection = format!("{}/john%40example.com", resource_type.base_path());
+        let respelled = paths[0].0.replace("%40", "@");
+        let repeated = [
+            paths[0].0.as_str(),
+            paths[0].0.as_str(),
+            respelled.as_str(),
+            paths[1].0.as_str(),
+            paths[0].0.as_str(),
+            paths[1].0.as_str(),
+        ];
+        let response = if resource_type == DavResourceName::Cal {
+            client.multiget_calendar(&collection, &repeated).await
+        } else {
+            client.multiget_addressbook(&collection, &repeated).await
+        };
+        let returned = response
+            .response
+            .xml
+            .iter()
+            .filter(|(key, _)| key == "D:multistatus.D:response.D:href")
+            .count();
+        assert_eq!(returned, 2, "{:?}", response.response.body);
+        response.with_hrefs([paths[0].0.as_str(), paths[1].0.as_str()]);
 
         if resource_type == DavResourceName::Cal {
             let path = format!("{}/john%40example.com", resource_type.base_path());
