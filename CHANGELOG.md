@@ -11,6 +11,21 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/changelog-check.py`).
 
+## [2026.12.9] - 2026-12-09
+
+2026.12.8 with one security fix, the same as in 27.1-rc.61.
+
+### Security
+- CalDAV/CardDAV: a calendar-multiget or addressbook-multiget report
+  returned a resource once for every href that named it, so a signed-in
+  user could make the server build a response of hundreds of megabytes
+  with one small request. Each resource now comes back once, however many
+  times or spellings its href is listed in. (#837)
+
+### Before you upgrade
+- 2026.12.8 to 2026.12.9 rolls like any update, with no store layout
+  step.
+
 ## [2026.12.8] - 2026-12-08
 
 2026.12.7.1 with one dependency update, the same as in 27.1-rc.60.
