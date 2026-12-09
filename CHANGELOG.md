@@ -11,6 +11,20 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/changelog-check.py`).
 
+## [2026.12.10] - 2026-12-09
+
+2026.12.9 with one fix to shared folders over IMAP, the same as in
+27.1-rc.62.
+
+### Fixed
+- IMAP: an administrator given one folder of another account listed every
+  folder of that account. The IMAP folder list now shows only what was
+  shared, as JMAP already did. (#841)
+
+### Before you upgrade
+- 2026.12.9 to 2026.12.10 rolls like any update, with no store layout
+  step.
+
 ## [2026.12.9] - 2026-12-09
 
 2026.12.8 with one security fix, the same as in 27.1-rc.61.
