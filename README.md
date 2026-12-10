@@ -13,6 +13,7 @@
   <a href="https://docs.inbuxa.org/install/server/"><img alt="Documentation: docs.inbuxa.org" src="https://img.shields.io/badge/docs-docs.inbuxa.org-0ea5e9?style=flat-square"></a>
   <a href="https://community.coffeylabs.org/c/inbuxa/5"><img alt="Forum: community.coffeylabs.org" src="https://img.shields.io/badge/forum-community.coffeylabs.org-0f766e?style=flat-square"></a>
   <a href="https://discord.gg/nqcY4TKfAn"><img alt="Chat on Discord" src="https://img.shields.io/discord/1523538164084637797?label=discord&logo=discord&logoColor=white&color=5865f2&style=flat-square"></a>
+  <a href="https://crowdfunding.linuxfoundation.org/initiatives/inbuxa"><img alt="Fund inbuxa on LFX Crowdfunding" src="https://img.shields.io/badge/lfx%20crowdfunding-inbuxa-0094ff?style=flat-square"></a>
 </p>
 
 ---
