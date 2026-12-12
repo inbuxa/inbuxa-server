@@ -346,6 +346,12 @@ pub(crate) async fn account_set(
         }
 
         ObjectType::AppPassword | ObjectType::ApiKey => {
+            // inbuxa: each method updates and destroys only credentials of its own type
+            let credential_type = match set.object_type {
+                ObjectType::AppPassword => CredentialType::AppPassword,
+                _ => CredentialType::ApiKey,
+            };
+
             // Process creations
             if !set.create.is_empty() {
                 let account_cache = set.server.account(set.account_id).await?;
@@ -522,10 +528,11 @@ pub(crate) async fn account_set(
 
             // Process updates
             'outer: for (id, value) in set.update.drain(..) {
-                if let Some(mut old_credential) = account
-                    .credentials
-                    .values_mut()
-                    .find(|credential| credential.credential_id() == id)
+                if let Some(mut old_credential) =
+                    account.credentials.values_mut().find(|credential| {
+                        credential.credential_id() == id
+                            && credential.object_type() == credential_type
+                    })
                 {
                     let mut credential = old_credential.clone();
                     let mut unpatched_properties = VecMap::new();
@@ -558,6 +565,16 @@ pub(crate) async fn account_set(
                                 continue 'outer;
                             }
                         }
+                    }
+
+                    if credential.object_type() != credential_type {
+                        set.response.not_updated.append(
+                            id,
+                            SetError::invalid_properties()
+                                .with_property(Property::Type)
+                                .with_description("Credential type cannot be changed."),
+                        );
+                        continue 'outer;
                     }
 
                     if &credential == old_credential {
@@ -606,13 +623,9 @@ pub(crate) async fn account_set(
 
             // Process deletions
             for id in set.destroy.drain(..) {
-                if let Some(idx) = account
-                    .credentials
-                    .0
-                    .inner
-                    .iter_mut()
-                    .position(|c| c.value.credential_id() == id)
-                {
+                if let Some(idx) = account.credentials.0.inner.iter_mut().position(|c| {
+                    c.value.credential_id() == id && c.value.object_type() == credential_type
+                }) {
                     let credentials = &mut account.credentials.inner_mut().inner;
                     if !matches!(credentials[idx].value, Credential::Password(_)) {
                         credentials.remove(idx);

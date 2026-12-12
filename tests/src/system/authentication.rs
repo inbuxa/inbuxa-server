@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::utils::{jmap::JmapUtils, server::TestServer};
@@ -17,7 +19,7 @@ use registry::{
     },
     types::{EnumImpl, datetime::UTCDateTime, ipmask::IpAddrOrMask, list::List, map::Map},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::str::FromStr;
 use store::write::now;
 use types::id::Id;
@@ -339,6 +341,10 @@ pub async fn test(test: &TestServer) {
     validate_password_with_ip("user@example.org", &app_password_secret, "10.0.0.2", false).await;
     validate_password("user@example.org", "user provided strong password", true).await;
 
+    // inbuxa: x:AppPassword/set and x:ApiKey/set work on their own credential type
+    credential_set_by_type(test, admin, &user, user_id).await;
+    validate_password("user@example.org", "user provided strong password", true).await;
+
     // Clean up
     assert_eq!(
         admin
@@ -363,6 +369,272 @@ pub async fn test(test: &TestServer) {
     admin.reload_settings().await;
 
     test.cleanup().await;
+}
+
+const OTP_URL: &str = "otpauth://totp/inbuxa:user@example.org?secret=JBSWY3DPEHPK3PXP";
+const OTHER_PASSWORD: &str = "another strong password 4821";
+
+// inbuxa: x:AppPassword/set and x:ApiKey/set work only on credentials of their
+// own type. Each client below signs in with an app password or an API key.
+async fn credential_set_by_type(
+    test: &TestServer,
+    admin: &crate::utils::account::Account,
+    user: &crate::utils::account::Account,
+    user_id: Id,
+) {
+    // An app password and an API key
+    let response = user
+        .registry_create([structs::AppPassword {
+            description: "Mail client".to_string(),
+            ..Default::default()
+        }])
+        .await;
+    let app_password_id = response.created(0).object_id();
+    let app_password = response.created(0).text_field("secret").to_string();
+    let response = user
+        .registry_create([structs::ApiKey {
+            description: "Script".to_string(),
+            ..Default::default()
+        }])
+        .await;
+    let api_key_id = response.created(0).object_id();
+    let api_key = response.created(0).text_field("secret").to_string();
+
+    // Turn on TOTP for the account
+    admin
+        .registry_update_object(
+            ObjectType::Account,
+            user_id,
+            json!({ "credentials/0/otpAuth": OTP_URL }),
+        )
+        .await;
+    validate_password("user@example.org", "user provided strong password", false).await;
+    validate_password("user@example.org", &app_password, true).await;
+    validate_token_with_ip(&api_key, "127.0.0.1", true).await;
+
+    let before = stored_credentials(test, user_id).await;
+    let password = before
+        .iter()
+        .find_map(|credential| match credential {
+            Credential::Password(password) => Some(password.clone()),
+            _ => None,
+        })
+        .expect("account has a password");
+    assert_eq!(password.otp_auth.as_deref(), Some(OTP_URL));
+    let password_id = password.credential_id;
+    assert_ne!(password_id, app_password_id);
+    assert_ne!(password_id, api_key_id);
+
+    let clients = [
+        SignedIn::AppPassword(&app_password),
+        SignedIn::ApiKey(&api_key),
+    ];
+    let patches = [
+        json!({ Property::Secret: OTHER_PASSWORD }),
+        json!({ Property::OtpAuth: null }),
+        json!({ Property::OtpAuth: "otpauth://totp/other?secret=KRSXG5CTMVRXEZLU" }),
+        json!({ Property::ExpiresAt: UTCDateTime::now() }),
+        json!({ Property::AllowedIps: { "10.9.9.9": true } }),
+        json!({ Property::Description: "renamed" }),
+        json!({ Property::Secret: OTHER_PASSWORD, Property::OtpAuth: null }),
+    ];
+
+    for auth in &clients {
+        for object_type in [ObjectType::AppPassword, ObjectType::ApiKey] {
+            // The account password is not an app password or an API key
+            for patch in &patches {
+                let response = auth
+                    .set(
+                        object_type,
+                        user_id,
+                        json!({ "update": { password_id.to_string(): patch } }),
+                    )
+                    .await;
+                assert_set_error(&response, "notUpdated", password_id, "notFound");
+            }
+            let response = auth
+                .set(
+                    object_type,
+                    user_id,
+                    json!({ "destroy": [password_id.to_string()] }),
+                )
+                .await;
+            assert_set_error(&response, "notDestroyed", password_id, "notFound");
+        }
+
+        // Each method sees only its own type
+        for (object_type, other_id) in [
+            (ObjectType::AppPassword, api_key_id),
+            (ObjectType::ApiKey, app_password_id),
+        ] {
+            for patch in &patches {
+                let response = auth
+                    .set(
+                        object_type,
+                        user_id,
+                        json!({ "update": { other_id.to_string(): patch } }),
+                    )
+                    .await;
+                assert_set_error(&response, "notUpdated", other_id, "notFound");
+            }
+            let response = auth
+                .set(
+                    object_type,
+                    user_id,
+                    json!({ "destroy": [other_id.to_string()] }),
+                )
+                .await;
+            assert_set_error(&response, "notDestroyed", other_id, "notFound");
+        }
+
+        // A credential keeps its type
+        for (object_type, own_id) in [
+            (ObjectType::AppPassword, app_password_id),
+            (ObjectType::ApiKey, api_key_id),
+        ] {
+            for patch in [
+                json!({ "@type": "Password" }),
+                json!({ "@type": "Password", Property::Secret: OTHER_PASSWORD }),
+                json!({ "": { "@type": "Password", Property::Secret: OTHER_PASSWORD } }),
+                json!({ "": { "@type": "Password", Property::Secret: OTHER_PASSWORD, Property::OtpAuth: null } }),
+                json!({ "": { "@type": "AppPassword", Property::Description: "swapped" } }),
+                json!({ "": { "@type": "ApiKey", Property::Description: "swapped" } }),
+            ] {
+                auth.set(
+                    object_type,
+                    user_id,
+                    json!({ "update": { own_id.to_string(): patch } }),
+                )
+                .await;
+                assert_eq!(
+                    stored_credentials(test, user_id).await,
+                    before,
+                    "{auth:?} changed a credential with {patch} on {object_type:?}"
+                );
+            }
+        }
+    }
+
+    // The stored credentials are unchanged and still work
+    assert_eq!(stored_credentials(test, user_id).await, before);
+    validate_password("user@example.org", OTHER_PASSWORD, false).await;
+    validate_password("user@example.org", &app_password, true).await;
+    validate_token_with_ip(&api_key, "127.0.0.1", true).await;
+
+    // Each method updates its own type
+    for (auth, object_type, own_id) in [
+        (&clients[0], ObjectType::AppPassword, app_password_id),
+        (&clients[1], ObjectType::ApiKey, api_key_id),
+    ] {
+        let response = auth
+            .set(
+                object_type,
+                user_id,
+                json!({ "update": { own_id.to_string(): { Property::Description: "renamed" } } }),
+            )
+            .await;
+        assert!(
+            response.pointer(&format!("/updated/{own_id}")).is_some(),
+            "{auth:?} could not rename its own {object_type:?}: {response}"
+        );
+    }
+    let after = stored_credentials(test, user_id).await;
+    for credential in after.iter() {
+        match credential {
+            Credential::Password(stored) => assert_eq!(stored, &password),
+            Credential::AppPassword(stored) | Credential::ApiKey(stored) => {
+                assert_eq!(stored.description, "renamed")
+            }
+        }
+    }
+
+    // Turn TOTP off again and remove the two credentials
+    admin
+        .registry_update_object(
+            ObjectType::Account,
+            user_id,
+            json!({ "credentials/0/otpAuth": null }),
+        )
+        .await;
+    for (credential_id, object_type) in [
+        (app_password_id, ObjectType::AppPassword),
+        (api_key_id, ObjectType::ApiKey),
+    ] {
+        user.registry_destroy(object_type, [credential_id])
+            .await
+            .assert_destroyed(&[credential_id]);
+    }
+    validate_password("user@example.org", &app_password, false).await;
+    validate_token_with_ip(&api_key, "127.0.0.1", false).await;
+}
+
+#[derive(Debug)]
+enum SignedIn<'x> {
+    AppPassword(&'x str),
+    ApiKey(&'x str),
+}
+
+impl SignedIn<'_> {
+    // Sends x:<object>/set signed in with this credential and returns the
+    // method's arguments; panics if the call didn't reach the set handler
+    async fn set(&self, object_type: ObjectType, account_id: Id, mut args: Value) -> Value {
+        let method = format!("x:{}/set", object_type.as_str());
+        args["accountId"] = json!(account_id.to_string());
+        let body = json!({
+            "using": ["urn:ietf:params:jmap:core", "urn:inbuxa:jmap:registry"],
+            "methodCalls": [[method, args, "0"]]
+        });
+        let request = reqwest::Client::builder()
+            .danger_accept_invalid_certs(true)
+            .build()
+            .unwrap()
+            .post("https://127.0.0.1:8899/jmap")
+            .header("Content-Type", "application/json");
+        let request = match self {
+            SignedIn::AppPassword(secret) => request.basic_auth("user@example.org", Some(secret)),
+            SignedIn::ApiKey(token) => request.bearer_auth(token),
+        };
+        let response = request.body(body.to_string()).send().await.unwrap();
+        let status = response.status();
+        let bytes = response.bytes().await.unwrap();
+        let response: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+            panic!(
+                "{self:?}: HTTP {status}: {}",
+                String::from_utf8_lossy(&bytes)
+            )
+        });
+        let call = &response["methodResponses"][0];
+        assert_eq!(
+            call[0].as_str(),
+            Some(method.as_str()),
+            "{self:?}: {method} did not run: {response}"
+        );
+        call[1].clone()
+    }
+}
+
+fn assert_set_error(response: &Value, field: &str, id: Id, expected: &str) {
+    assert_eq!(
+        response
+            .pointer(&format!("/{field}/{id}/type"))
+            .and_then(|value| value.as_str()),
+        Some(expected),
+        "expected {field}/{id} to be {expected}: {response}"
+    );
+}
+
+async fn stored_credentials(test: &TestServer, id: Id) -> List<Credential> {
+    match test
+        .server
+        .registry()
+        .object::<Account>(id)
+        .await
+        .unwrap()
+        .expect("account exists")
+    {
+        Account::User(account) => account.credentials,
+        other => panic!("expected a user account: {other:?}"),
+    }
 }
 
 pub async fn validate_password(username: &str, password: &str, is_valid: bool) {
