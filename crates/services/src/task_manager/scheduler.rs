@@ -134,12 +134,14 @@ pub fn spawn_task_scheduler(inner: Arc<Inner>) {
                 Event::PurgeBlobStore,
             );
 
-            // Node ID lease renewal
+            // Node ID lease renewal. inbuxa: #850, on every server: a single
+            // server (no coordinator) holds a lease too, and without renewing
+            // it the Cluster page reported it stale minutes after each start.
+            queue.schedule(
+                Instant::now() + server.registry().refresh_node_id_interval(),
+                Event::RenewNodeIdLease,
+            );
             if server.core.storage.coordinator.is_enabled() {
-                queue.schedule(
-                    Instant::now() + server.registry().refresh_node_id_interval(),
-                    Event::RenewNodeIdLease,
-                );
                 // inbuxa: first round a minute after start, once the others have a lease
                 queue.schedule(
                     Instant::now() + Duration::from_secs(60),
