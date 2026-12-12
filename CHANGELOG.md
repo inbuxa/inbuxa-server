@@ -15,6 +15,39 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.63] - 2026-12-12
+
+27.1-rc.62 with one security fix. 27.1.0 follows in January, and until
+then only security and data-loss fixes go in.
+
+### Security
+- Credentials: x:AppPassword/set and x:ApiKey/set found the credential to
+  change by its id alone, so either could update the account password, or
+  update or delete a credential of the other type. Each now acts only on
+  credentials of its own type, and any other id returns notFound, as
+  x:AppPassword/get and /query already did. Reported privately to
+  security@coffeylabs.org. (#846)
+
+### Before you upgrade
+- 27.1-rc.62 to 27.1-rc.63 rolls like any update, with no store layout
+  step.
+
+## [2026.12.12] - 2026-12-12
+
+2026.12.10 with one security fix, the same as in 27.1-rc.63.
+
+### Security
+- Credentials: x:AppPassword/set and x:ApiKey/set found the credential to
+  change by its id alone, so either could update the account password, or
+  update or delete a credential of the other type. Each now acts only on
+  credentials of its own type, and any other id returns notFound, as
+  x:AppPassword/get and /query already did. Reported privately to
+  security@coffeylabs.org. (#847)
+
+### Before you upgrade
+- 2026.12.10 to 2026.12.12 rolls like any update, with no store layout
+  step.
+
 ## [27.1-rc.62] - 2026-12-09
 
 27.1-rc.61 with one fix to shared folders over IMAP. 27.1.0 follows in
