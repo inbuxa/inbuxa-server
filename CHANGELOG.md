@@ -11,6 +11,22 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/changelog-check.py`).
 
+## [2026.12.12] - 2026-12-12
+
+2026.12.10 with one security fix, the same as in 27.1-rc.63.
+
+### Security
+- Credentials: x:AppPassword/set and x:ApiKey/set found the credential to
+  change by its id alone, so either could update the account password, or
+  update or delete a credential of the other type. Each now acts only on
+  credentials of its own type, and any other id returns notFound, as
+  x:AppPassword/get and /query already did. Reported privately to
+  security@coffeylabs.org. (#847)
+
+### Before you upgrade
+- 2026.12.10 to 2026.12.12 rolls like any update, with no store layout
+  step.
+
 ## [2026.12.10] - 2026-12-09
 
 2026.12.9 with one fix to shared folders over IMAP, the same as in
