@@ -15,6 +15,25 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.64] - 2026-12-14
+
+27.1-rc.63 with two small fixes.
+
+### Fixed
+- Cluster: a single server, with no coordinator, took its node lease at
+  start and never renewed it, so Management › Cluster showed it Stale a
+  few minutes after every start. Every server renews its lease now.
+  Reported on the community forum (t/503). (#850, #851)
+- Weekly digest: Received took the mail your people sent off the mail
+  that came in, so it was too low every week, and 0 in a week they sent
+  more than came in. It counts the mail received now. Certificates no
+  longer lists a certificate that has been renewed: a renewal keeps the
+  old one stored until it expires, but the server doesn't use it. (#852)
+
+### Before you upgrade
+- 27.1-rc.63 to 27.1-rc.64 rolls like any update, with no store layout
+  step.
+
 ## [27.1-rc.63] - 2026-12-12
 
 27.1-rc.62 with one security fix. 27.1.0 follows in January, and until
