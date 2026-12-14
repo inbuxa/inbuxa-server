@@ -574,8 +574,10 @@ async fn mail_flow(samples: &Samples, from: u64, to: u64) -> trc::Result<Option<
     if now.iter().all(|n| *n == 0) && before.iter().all(|n| *n == 0) {
         return Ok(None);
     }
-    let received = now[0].saturating_sub(now[1]);
-    let received_before = before[0].saturating_sub(before[1]);
+    // Each queued message counts under one event only: mail from outside as
+    // message-queued, your people's as authenticated-message-queued. So
+    // message-queued is already the mail received, with nothing to take off.
+    let (received, received_before) = (now[0], before[0]);
     let mut lines = vec![
         format!(
             "Received: {}{}",
@@ -1191,7 +1193,7 @@ async fn certificates(
     to: u64,
     attention: &mut Vec<String>,
 ) -> trc::Result<Option<Part>> {
-    let mut soon = Vec::new();
+    let mut certs = Vec::new();
     for id in server
         .registry()
         .query::<Vec<Id>>(RegistryQuery::new(ObjectType::Certificate))
@@ -1200,21 +1202,15 @@ async fn certificates(
         let Some(cert) = server.registry().object::<Certificate>(id).await? else {
             continue;
         };
-        let expires = cert.not_valid_after.timestamp().max(0) as u64;
-        if expires < to + CERT_DAYS * 86_400 {
-            let name = cert
-                .subject_alternative_names
-                .iter()
-                .next()
-                .cloned()
-                .unwrap_or_else(|| "a certificate".into());
-            soon.push((name, expires));
-        }
+        certs.push((
+            cert.subject_alternative_names.iter().cloned().collect(),
+            cert.not_valid_after.timestamp().max(0) as u64,
+        ));
     }
+    let soon = expiring_soon(&certs, to);
     if soon.is_empty() {
         return Ok(None);
     }
-    soon.sort_by_key(|(_, at)| *at);
     let mut lines = Vec::new();
     for (name, at) in &soon {
         let days = at.saturating_sub(to) / 86_400;
@@ -1232,6 +1228,37 @@ async fn certificates(
         csv: None,
         link: "Settings/x:Certificate",
     }))
+}
+
+/// The certificates in use that expire within CERT_DAYS of `to`, by their
+/// first name, soonest first. A renewal stores a new certificate and leaves
+/// the old one until it expires, and the server picks the one that lasts
+/// longest for each name; one that every name has a longer-lasting
+/// certificate for isn't in use, so its expiry needs nothing doing.
+fn expiring_soon(certs: &[(Vec<String>, u64)], to: u64) -> Vec<(String, u64)> {
+    let mut latest: HashMap<&str, u64> = HashMap::new();
+    for (names, expires) in certs {
+        for name in names {
+            let at = latest.entry(name.as_str()).or_default();
+            *at = (*at).max(*expires);
+        }
+    }
+    let mut soon = Vec::new();
+    for (names, expires) in certs {
+        if *expires >= to + CERT_DAYS * 86_400 {
+            continue;
+        }
+        if !names.is_empty() && names.iter().all(|name| latest[name.as_str()] > *expires) {
+            continue;
+        }
+        let name = names
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "a certificate".into());
+        soon.push((name, *expires));
+    }
+    soon.sort_by_key(|(_, at)| *at);
+    soon
 }
 
 /// RP-19: the report for a period as files, without mailing anyone: the
@@ -1372,6 +1399,43 @@ mod tests {
         Address as DlvAddress, DomainReport, Listing, SpfResult,
     };
 
+    // A renewed certificate leaves the old one stored until it expires; only
+    // the ones the server would pick for some name are reported.
+    #[test]
+    fn expiring_soon_skips_renewed_certificates() {
+        const DAY: u64 = 86_400;
+        let to = 100 * DAY;
+        let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let certs = vec![
+            // Renewed: a later certificate has the same names.
+            (
+                names(&["autoconfig.a.test", "mta-sts.a.test"]),
+                to + 11 * DAY,
+            ),
+            (
+                names(&["autoconfig.a.test", "mta-sts.a.test"]),
+                to + 70 * DAY,
+            ),
+            // Not renewed, and one renewed for only some of its names.
+            (names(&["autoconfig.b.test"]), to + 5 * DAY),
+            (names(&["mail.c.test", "mx2.c.test"]), to + 9 * DAY),
+            (names(&["mail.c.test"]), to + 80 * DAY),
+            // Not due yet, and one already expired.
+            (names(&["autoconfig.d.test"]), to + 40 * DAY),
+            (names(&["autoconfig.e.test"]), to - DAY),
+            (Vec::new(), to + 2 * DAY),
+        ];
+        assert_eq!(
+            expiring_soon(&certs, to),
+            [
+                ("autoconfig.e.test".to_string(), to - DAY),
+                ("a certificate".to_string(), to + 2 * DAY),
+                ("autoconfig.b.test".to_string(), to + 5 * DAY),
+                ("mail.c.test".to_string(), to + 9 * DAY),
+            ]
+        );
+    }
+
     // The report's metric sections on fixed samples: two nodes (an id's low
     // 9 bits), samples on the period's bounds (a read takes both bounds in)
     // and past its end.
@@ -1434,7 +1498,7 @@ mod tests {
         assert_eq!(
             part.lines,
             [
-                "Received: 10 messages (down 33%)",
+                "Received: 12 messages (down 20%)",
                 "Sent by your people: 2 messages",
                 "Delivered as spam: 1 message",
                 "Bounced: 3 messages",
