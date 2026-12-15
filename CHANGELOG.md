@@ -15,6 +15,35 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.65] - 2026-12-15
+
+27.1-rc.64 with three small fixes and a renamed address.
+
+### Changed
+- The server's source document moved from `/.well-known/source` to
+  `/.well-known/source-offer`, the name the IANA expert reviewing the
+  registration asked for. The old address answers 308 to the new one
+  until 27.7. (#854)
+
+### Fixed
+- Spam filter: FORGED_RCVD_TRAIL scored mail whose Received header gave
+  the sender's reverse DNS name with its trailing dot (as Google's
+  `mail-….google.com.` does) as a forged trail. The names are compared
+  without the dot now. Reported on the community forum. (#855, #856)
+- SQL directory: a new directory came with Member Of and Email Aliases
+  queries that name tables many schemas don't have, and sign-in failed
+  on them. Both start empty now; leave them empty when the database has
+  no groups or aliases. A directory set up before keeps its queries.
+  (#791, #857)
+- IMAP, POP3 and ManageSieve: an account without the permission to sign
+  in over the protocol had its connection closed. It gets a failed
+  sign-in answer now (IMAP `NO [AUTHENTICATIONFAILED]`), and the
+  connection stays open. (#792, #858)
+
+### Before you upgrade
+- 27.1-rc.64 to 27.1-rc.65 rolls like any update, with no store layout
+  step.
+
 ## [27.1-rc.64] - 2026-12-14
 
 27.1-rc.63 with two small fixes.
