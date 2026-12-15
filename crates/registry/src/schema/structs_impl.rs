@@ -41177,8 +41177,8 @@ impl Default for SqlDirectory {
             column_description: Some("description".to_string()),
             query_login: "SELECT name, secret, description, type FROM accounts WHERE name = $1".to_string(),
             query_recipient: "SELECT name, secret, description, type FROM accounts WHERE name = $1 AND active = true".to_string(),
-            query_member_of: Some("SELECT member_of FROM group_members WHERE name = $1".to_string()),
-            query_email_aliases: Some("SELECT address FROM emails WHERE name = $1".to_string()),
+            query_member_of: None,
+            query_email_aliases: None,
             member_tenant_id: Default::default(),
         }
     }
