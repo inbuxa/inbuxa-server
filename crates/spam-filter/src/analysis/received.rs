@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use std::future::Future;
@@ -52,7 +54,12 @@ impl SpamFilterAnalyzeReceived for Server {
                         ctx.result.add_tag("RCVD_HELO_USER");
                     } else if let (Some(Host::Name(helo_domain)), Some(ip_rev)) =
                         (helo_domain, ip_rev)
-                        && helo_domain.to_lowercase() != ip_rev.to_lowercase()
+                        // inbuxa: a PTR name is often written fully qualified,
+                        // with its trailing dot ("mail-x.google.com."), which
+                        // still names the same host (#855)
+                        && !helo_domain
+                            .trim_end_matches('.')
+                            .eq_ignore_ascii_case(ip_rev.trim_end_matches('.'))
                     {
                         // HELO domain does not match PTR record
                         ctx.result.add_tag("FORGED_RCVD_TRAIL");
