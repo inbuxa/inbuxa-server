@@ -36,7 +36,7 @@ COPY vendor/ vendor/
 # build. The build below has it, against the real Cargo.lock.
 RUN RUSTFLAGS="$(cat /flags.txt)" cargo chef cook --target "$(cat /target.txt)" --release --no-default-features --features "sqlite postgres mysql rocks s3 redis azure nats" --recipe-path /recipe.json
 COPY . .
-# inbuxa: the commit being built, for /.well-known/source. The context has no
+# inbuxa: the commit being built, for /.well-known/source-offer. The context has no
 # .git, so the release workflow passes it; a build without it serves no
 # source document.
 ARG INBUXA_REVISION=""

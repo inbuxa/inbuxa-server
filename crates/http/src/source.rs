@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-//! `/.well-known/source`: what the server runs and where its source is, in
-//! the form https://coffeylabs.org/specs/well-known-source/ gives it.
+//! `/.well-known/source-offer`: what the server runs and where its source
+//! is, in the form https://coffeylabs.org/specs/source-offer/1/ gives it.
 //!
 //! The server names its public repository and the commit it was built from.
 //! A build that doesn't know its commit says nothing, and the address answers

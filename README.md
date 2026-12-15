@@ -67,7 +67,7 @@ There is one edition and no paid tier. Nothing checks a license key.
   of [JMAP Object History](https://datatracker.ietf.org/doc/draft-ietf-jmap-object-history/),
   a working group draft we co-author.
 - **Source you can check.** A running server names the exact source of its build
-  at `/.well-known/source`.
+  at `/.well-known/source-offer`.
 
 ## Where it came from
 
