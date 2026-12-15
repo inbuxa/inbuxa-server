@@ -6,8 +6,9 @@
 
 //! Who an OAuth sign-in may be for. A client a tenant registered signs in,
 //! approves devices for and gets tokens for that tenant's accounts only, and
-//! can't take one of the server's own client ids. The sign-in and device
-//! pages take an account's password, never an app password or API key.
+//! can't take one of the server's own client ids. A client past its expiry
+//! date starts no sign-in and gets no token. The sign-in and device pages
+//! take an account's password, never an app password or API key.
 
 use crate::utils::{
     account::Account, jmap::JmapUtils, registry::UnwrapRegistryId, server::TestServer,
@@ -15,7 +16,7 @@ use crate::utils::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jmap_proto::error::set::SetErrorType;
 use registry::schema::{
-    prelude::{ObjectType, Property},
+    prelude::{ObjectType, Property, UTCDateTime},
     structs::{ApiKey, AppPassword, Http, OAuthClient, OidcProvider, Rate},
 };
 use serde_json::{Value, json};
@@ -37,6 +38,9 @@ const CONSOLE: &str = "https://console.oauth-sign-in.example.org";
 const SERVER_APP: &str = "oauth-sign-in-server-app";
 const SERVER_APP_REDIRECT: &str = "https://app.oauth-sign-in.example.org/cb";
 const PASSWORD: &str = "oauth sign-in account's own passphrase";
+const EXPIRING_APP: &str = "oauth-sign-in-expiring-app";
+const EXPIRING_APP_REDIRECT: &str = "https://app.oauth-expiring.example.org/cb";
+const EXPIRING_USER_SECRET: &str = "oauth expiring client user passphrase";
 
 pub async fn test(test: &mut TestServer) {
     println!("Running OAuth sign-in tests...");
@@ -56,6 +60,7 @@ pub async fn test(test: &mut TestServer) {
     set_anonymous_rate(admin, 1000, 61_000).await;
 
     tenant_clients(test).await;
+    expired_clients(test).await;
     secondary_credentials(test).await;
 
     set_anonymous_rate(admin, 100, 60_000).await;
@@ -368,6 +373,115 @@ async fn tenant_clients(test: &TestServer) {
             .await
             .assert_destroyed(&[tenant]);
     }
+
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// A registered client works until its `expiresAt`, then starts no sign-in,
+/// approves no device and gets no token, including for codes, devices and
+/// refresh tokens it got while it was still valid.
+async fn expired_clients(test: &TestServer) {
+    let admin = test.account("admin@example.org");
+    let user = admin
+        .create_user_account(
+            "oauth-expiring@example.org",
+            EXPIRING_USER_SECRET,
+            "Expiring client user",
+            &[],
+            vec![],
+        )
+        .await;
+    let app = admin
+        .registry_create_object(OAuthClient {
+            client_id: EXPIRING_APP.to_string(),
+            redirect_uris: vec![EXPIRING_APP_REDIRECT.to_string()].into(),
+            expires_at: Some(UTCDateTime::from_timestamp(
+                UTCDateTime::now().timestamp() + 86_400,
+            )),
+            ..Default::default()
+        })
+        .await;
+
+    // Before its expiry date the client works as any other
+    let sign_in = || {
+        auth_code(
+            user.name(),
+            EXPIRING_USER_SECRET,
+            EXPIRING_APP,
+            EXPIRING_APP_REDIRECT,
+        )
+    };
+    let code = sign_in()
+        .await
+        .code()
+        .expect("a code before the expiry date");
+    let refresh = redeem_code(
+        &sign_in()
+            .await
+            .code()
+            .expect("a code before the expiry date"),
+        EXPIRING_APP,
+        EXPIRING_APP_REDIRECT,
+    )
+    .await["refresh_token"]
+        .as_str()
+        .expect("a refresh token before the expiry date")
+        .to_string();
+    let approved = device_code(EXPIRING_APP).await;
+    assert_eq!(
+        approve_device(user.name(), EXPIRING_USER_SECRET, &approved.1).await["type"],
+        "verified",
+        "a device approved before the expiry date"
+    );
+    let pending = device_code(EXPIRING_APP).await;
+
+    admin
+        .registry_update_object(
+            ObjectType::OAuthClient,
+            app,
+            json!({ Property::ExpiresAt: UTCDateTime::now() }),
+        )
+        .await;
+
+    let mut failed = Vec::new();
+    let response = sign_in().await;
+    if response.code().is_some() {
+        failed.push(format!(
+            "sign-in: an expired client got a code: {response:?}"
+        ));
+    }
+    let response = approve_device(user.name(), EXPIRING_USER_SECRET, &pending.1).await;
+    if response["type"] != "failure" {
+        failed.push(format!(
+            "device flow: an expired client's device was approved: {response}"
+        ));
+    }
+    let granted = redeem_code(&code, EXPIRING_APP, EXPIRING_APP_REDIRECT).await;
+    if granted["access_token"].is_string() {
+        failed.push(format!(
+            "token endpoint: an expired client redeemed a code: {granted}"
+        ));
+    }
+    let granted = redeem_device(&approved.0, EXPIRING_APP).await;
+    if granted["access_token"].is_string() {
+        failed.push(format!(
+            "token endpoint: an expired client redeemed a device code: {granted}"
+        ));
+    }
+    let granted = token(&[
+        ("grant_type", "refresh_token"),
+        ("client_id", EXPIRING_APP),
+        ("refresh_token", &refresh),
+    ])
+    .await;
+    if granted["access_token"].is_string() {
+        failed.push(format!(
+            "token endpoint: an expired client refreshed a token: {granted}"
+        ));
+    }
+
+    admin.registry_destroy(ObjectType::OAuthClient, [app]).await;
+    admin.destroy_account(user).await;
 
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
