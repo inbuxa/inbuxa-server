@@ -485,7 +485,7 @@ impl OAuthApiHandler for Server {
                                     Err(trc::SecurityEvent::Unauthorized
                                         .into_err()
                                         .account_id(access_token.account_id())
-                                        .details("This client belongs to another tenant."))
+                                        .details("This client may not sign in this account: it belongs to another tenant or has expired."))
                                 }
                             }
                             Err(err) => Err(err),

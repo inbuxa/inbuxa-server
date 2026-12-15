@@ -381,14 +381,18 @@ impl ClientRegistrationHandler for Server {
         client_id: &str,
         tenant_id: Option<u32>,
     ) -> trc::Result<bool> {
-        let owner = client_owner(self, client_id).await?;
-        Ok(owner_serves(client_id, owner, tenant_id))
+        let limits = client_limits(self, client_id).await?;
+        Ok(!limits.expired(client_id) && owner_serves(client_id, limits.owner, tenant_id))
     }
 
     /// inbuxa: `client_serves_tenant` for an account known by its id. An
     /// account that can't be looked up counts as in no tenant.
     async fn client_serves_account(&self, client_id: &str, account_id: u32) -> trc::Result<bool> {
-        let Some(owner) = client_owner(self, client_id).await? else {
+        let limits = client_limits(self, client_id).await?;
+        if limits.expired(client_id) {
+            return Ok(false);
+        }
+        let Some(owner) = limits.owner else {
             return Ok(true);
         };
         let tenant_id = match self.access_token(account_id).await {
@@ -413,10 +417,39 @@ fn owner_serves(client_id: &str, owner: Option<u32>, tenant_id: Option<u32>) -> 
     }
 }
 
-/// inbuxa: the tenant that owns a registered client, if one does.
-async fn client_owner(server: &Server, client_id: &str) -> trc::Result<Option<u32>> {
+/// inbuxa: what limits a registered client: the tenant that owns it, if one
+/// does, and when it stops working, if it has an `expiresAt`. Stateless and
+/// unregistered clients have neither.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ClientLimits {
+    owner: Option<u32>,
+    expires_at: Option<i64>,
+}
+
+impl ClientLimits {
+    /// Whether the client's `expiresAt` has passed. An expired client
+    /// starts no new sign-in and refreshes no token; it can still revoke
+    /// the tokens it holds.
+    fn expired(&self, client_id: &str) -> bool {
+        let expired = self.expired_at(UTCDateTime::now().timestamp());
+        if expired {
+            trc::event!(
+                Security(trc::SecurityEvent::Unauthorized),
+                Id = client_id.to_string(),
+                Details = "An OAuth client was refused after its expiry date."
+            );
+        }
+        expired
+    }
+
+    fn expired_at(&self, now: i64) -> bool {
+        self.expires_at.is_some_and(|at| at <= now)
+    }
+}
+
+async fn client_limits(server: &Server, client_id: &str) -> trc::Result<ClientLimits> {
     if decode_client_id(server.core.oauth.oauth_key.as_bytes(), client_id).is_some() {
-        return Ok(None);
+        return Ok(ClientLimits::default());
     }
     let Some(object_id) = server
         .registry()
@@ -427,19 +460,39 @@ async fn client_owner(server: &Server, client_id: &str) -> trc::Result<Option<u3
         )
         .await?
     else {
-        return Ok(None);
+        return Ok(ClientLimits::default());
     };
     Ok(server
         .registry()
         .object::<OAuthClient>(object_id.id())
         .await
         .caused_by(trc::location!())?
-        .and_then(|client| client.member_tenant_id)
-        .map(|tenant| tenant.document_id()))
+        .map(|client| ClientLimits {
+            owner: client.member_tenant_id.map(|tenant| tenant.document_id()),
+            expires_at: client.expires_at.map(|at| at.timestamp()),
+        })
+        .unwrap_or_default())
 }
 
 fn registration_error(error: ClientRegistrationError) -> HttpResponse {
     JsonResponse::with_status(StatusCode::BAD_REQUEST, error)
         .no_cache()
         .into_http_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ClientLimits;
+
+    #[test]
+    fn a_client_expires_at_its_expiry_date() {
+        let limits = |expires_at| ClientLimits {
+            owner: None,
+            expires_at,
+        };
+        assert!(!limits(None).expired_at(1_000));
+        assert!(!limits(Some(1_001)).expired_at(1_000));
+        assert!(limits(Some(1_000)).expired_at(1_000));
+        assert!(limits(Some(999)).expired_at(1_000));
+    }
 }
