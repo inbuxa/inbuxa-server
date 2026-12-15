@@ -60,7 +60,8 @@ impl Server {
                     Ok(token)
                 }
             })
-            .and_then(|token| token.assert_has_permission(Permission::Authenticate))
+            // inbuxa: #792, answered as a wrong password, not a disconnect
+            .and_then(|token| token.assert_may_sign_in(Permission::Authenticate))
         {
             Ok(token) => {
                 // inbuxa: AU-1.4, AU-1.5
