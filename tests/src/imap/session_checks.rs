@@ -8,7 +8,7 @@
 //! they were opened with stops being valid.
 
 use crate::utils::{
-    imap::{ImapConnection, Type},
+    imap::{AssertResult, ImapConnection, Type},
     pop3::{self, Pop3Connection},
     server::TestServer,
     sieve::SieveConnection,
@@ -189,6 +189,22 @@ pub async fn test(test: &TestServer) {
         "IMAP after the account was disabled: {lines:?}"
     );
     imap.assert_disconnect().await;
+
+    // inbuxa: #792, signing in again is answered with a tagged NO, as a
+    // wrong password is, not with a closed connection
+    let mut imap = ImapConnection::connect(b"_r ").await;
+    imap.assert_read(Type::Untagged, ResponseType::Ok).await;
+    imap.send(&format!(
+        "LOGIN \"{}\" \"{}\"",
+        account.name(),
+        account.secret()
+    ))
+    .await;
+    imap.assert_read(Type::Tagged, ResponseType::No)
+        .await
+        .assert_contains("AUTHENTICATIONFAILED");
+    imap.send("NOOP").await;
+    imap.assert_read(Type::Tagged, ResponseType::Ok).await;
 
     admin.destroy_account(account).await;
 }

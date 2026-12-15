@@ -111,7 +111,12 @@ impl<T: SessionStream> Session<T> {
 
                 err.id(tag.clone())
             })
-            .and_then(|token| token.assert_has_permission(Permission::ImapAuthenticate))?;
+            // inbuxa: #792, a tagged NO rather than a closed connection
+            .and_then(|token| {
+                token
+                    .assert_may_sign_in(Permission::ImapAuthenticate)
+                    .map_err(|err| err.id(tag.clone()))
+            })?;
 
         // inbuxa: legacy-protocols LP-10 for a bearer token that named no
         // account, and LP-15: the sign-in is recorded for the impact panel

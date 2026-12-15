@@ -958,6 +958,23 @@ impl AccessToken {
         }
     }
 
+    /// inbuxa: as `assert_has_permission`, for a permission that decides
+    /// whether the account may sign in at all (`authenticate`, or a
+    /// protocol's own). It fails as a wrong password does, as a locked
+    /// account does (AL-2): the client gets a plain "no" instead of a
+    /// dropped connection, and a right password learns nothing (#792).
+    /// The missing permission is kept in the reason, for the log.
+    pub fn assert_may_sign_in(self, permission: Permission) -> trc::Result<Self> {
+        if self.has_permission(permission) {
+            Ok(self)
+        } else {
+            Err(trc::AuthEvent::Failed
+                .into_err()
+                .account_id(self.account_id())
+                .reason(format_args!("Missing permission {}", permission.as_str())))
+        }
+    }
+
     pub fn enforce_permission(&self, permission: Permission) -> trc::Result<()> {
         if self.has_permission(permission) {
             Ok(())
