@@ -81,3 +81,11 @@ Received: from mail-pl1-f179.google.com (mail-pl1-f179.google.com [209.85.214.17
           with UTF8SMTP id h2DBpvs24047 for <יוסי@מייל.קום>; Thu, 13 Mar 2003 11:51:57 GMT
 
 test
+<!-- NEXT TEST -->
+expect RCVD_COUNT_ONE RCVD_NO_TLS_LAST
+
+Received: from mail-dy1-f173.google.com (mail-dy1-f173.google.com. [74.125.82.173])
+          by mx.example.org (Postfix) with ESMTP id 4dXyZ1abCdz2xyz
+          for <webmaster@efi.ie>; Mon, 14 Dec 2026 09:12:04 +0000 (UTC)
+
+test
