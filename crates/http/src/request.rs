@@ -361,8 +361,15 @@ impl ParseHttp for Server {
                         };
                     }
                 }
-                // inbuxa: where this build's source is (/.well-known/source)
+                // inbuxa: the name used before the IANA expert asked for
+                // a more specific one; it moves to source-offer. Remove in 27.7.
                 ("source", &Method::GET | &Method::HEAD) => {
+                    return Ok(HttpResponse::new(StatusCode::PERMANENT_REDIRECT)
+                        .with_location("/.well-known/source-offer")
+                        .with_cors_unrestricted());
+                }
+                // inbuxa: where this build's source is (/.well-known/source-offer)
+                ("source-offer", &Method::GET | &Method::HEAD) => {
                     // Limit anonymous requests
                     self.is_http_anonymous_request_allowed(session.remote_ip)
                         .await?;

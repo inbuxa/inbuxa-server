@@ -53,7 +53,7 @@ macro_rules! brand_url {
 }
 
 /// The public repository the server's source is published in, named in
-/// `/.well-known/source`.
+/// `/.well-known/source-offer`.
 #[macro_export]
 macro_rules! brand_repository {
     () => {
