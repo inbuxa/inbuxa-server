@@ -15,6 +15,28 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.66] - 2026-12-18
+
+27.1-rc.65 with one OAuth fix and a newer inbuxa-migrate.
+
+### Changed
+- The container image bundles inbuxa-migrate 27.1-rc.18 (was 27.1-rc.16),
+  for the console's migrations screen. It carries the migrate fixes from
+  the 27.1 freeze review, including GHSA-q4mg-r3r9-2pqv (EWS autodiscover
+  could send mailbox credentials to a host named in a forged DNS answer).
+  (#866)
+
+### Fixed
+- OAuth: a registered client past its Expires At date still signed people
+  in, redeemed codes and device codes, and refreshed tokens. It is refused
+  now on all of those, so its sessions end when their current access
+  tokens do; it can still revoke the tokens it holds. Each refusal is
+  logged as a security event naming the client. (#860)
+
+### Before you upgrade
+- 27.1-rc.65 to 27.1-rc.66 rolls like any update, with no store layout
+  step.
+
 ## [27.1-rc.65] - 2026-12-15
 
 27.1-rc.64 with three small fixes and a renamed address.
