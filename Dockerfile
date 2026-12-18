@@ -48,9 +48,9 @@ RUN mv "/build/target/$(cat /target.txt)/release" "/output"
 # release pinned by its checksums
 FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/debian:trixie-slim AS migrate
 ARG TARGETPLATFORM
-ARG MIGRATE_VERSION=27.1-rc.16
-ARG MIGRATE_SHA256_AMD64=8ba07fe60ab0acc8d7c8d7b7ba14fbbe7173955777fbfeee93c2d0d73ae22160
-ARG MIGRATE_SHA256_ARM64=09956b8bed4b982825c196152cda8fe75ac845ed788bb14c9f5495abb1d9a081
+ARG MIGRATE_VERSION=27.1-rc.18
+ARG MIGRATE_SHA256_AMD64=3fe8e79b8ebd34f8b9d3b128513f930bbd732557822579f4657f36184ceb21f6
+ARG MIGRATE_SHA256_ARM64=d65cd6950b105b5d7a9435fc7f28ea537a5fbe3dc15dd71d902f39408a9ce37e
 RUN export DEBIAN_FRONTEND=noninteractive && \
     apt-get update && \
     apt-get install -yq --no-install-recommends ca-certificates curl && \
