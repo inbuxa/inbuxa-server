@@ -24,6 +24,8 @@ pub mod replica_mysql; // inbuxa: read replicas on MySQL
 pub mod scaleout; // inbuxa: scale-out storage
 #[cfg(feature = "postgres")]
 pub mod search_gin; // inbuxa: GIN indexes without a pending list
+#[cfg(feature = "postgres")]
+pub mod search_indexes; // inbuxa: search tables keep only account-led sort indexes
 pub mod singleton_lease; // inbuxa: #437, one node at a time does the singleton roles' work
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 pub mod sql_timeout;
