@@ -14,7 +14,7 @@ use crate::utils::{
 use ::registry::schema::{
     enums::{CompressionAlgo, TaskStoreMaintenanceType},
     prelude::ObjectType,
-    structs::Task,
+    structs::{Email, Task},
 };
 use ahash::AHashSet;
 use common::{
@@ -34,12 +34,29 @@ use types::{
     blob_hash::BlobHash,
     collection::{Collection, SyncCollection},
     field::{Field, MailboxField},
+    id::Id,
 };
 
 pub async fn test(test: &TestServer) {
     // Make sure the store is empty
     store_assert_is_empty(test.server.store(), test.server.blob_store().clone(), true).await;
     let db = test.server.store().clone();
+
+    // inbuxa: the export's settings store new blobs uncompressed, and so are
+    // the blobs below. The import writes blobs as the imported settings say,
+    // so the byte-for-byte check after it fails if it compresses them.
+    test.server
+        .registry()
+        .write(store::registry::write::RegistryWrite::insert_with_id(
+            Id::singleton(),
+            &Email {
+                compression_algorithm: CompressionAlgo::None,
+                ..Default::default()
+            }
+            .into(),
+        ))
+        .await
+        .unwrap();
 
     // Create blobs
     println!("Creating blobs...");
@@ -58,7 +75,7 @@ pub async fn test(test: &TestServer) {
         blob_hashes.push(hash.clone());
         test.server
             .blob_store()
-            .put_blob(hash.as_ref(), &data, CompressionAlgo::Lz4)
+            .put_blob(hash.as_ref(), &data, CompressionAlgo::None)
             .await
             .unwrap();
         batch.set(ValueClass::Blob(BlobOp::Commit { hash }), vec![]);
@@ -230,7 +247,7 @@ pub async fn test(test: &TestServer) {
         let data = random_bytes(4096);
         test.server
             .blob_store()
-            .put_blob(key, &data, CompressionAlgo::Lz4)
+            .put_blob(key, &data, CompressionAlgo::None)
             .await
             .unwrap();
         named_blobs.push((key, data));
