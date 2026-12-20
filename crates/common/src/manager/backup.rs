@@ -8,6 +8,7 @@
 
 use crate::Core;
 use ahash::AHashSet;
+use futures::StreamExt;
 use lz4_flex::frame::FrameEncoder;
 use std::{
     io::{BufWriter, Write},
@@ -22,6 +23,12 @@ use types::blob_hash::{BLOB_HASH_LEN, BlobHash};
 use utils::{UnwrapFailure, codec::leb128::Leb128_, failed};
 
 pub(super) const MAGIC_MARKER: u8 = 123;
+
+/// inbuxa: blobs read (export) or written (import) at once. One at a time, an
+/// export or import with an S3 blob store spends most of its time waiting on
+/// round trips. Each one in flight holds a whole blob in memory, so the
+/// number stays small.
+pub(super) const BLOB_TRANSFERS: usize = 8;
 
 // inbuxa: blobs kept under a fixed name instead of a content hash. Nothing
 // links to them, so the export names them outright.
@@ -248,17 +255,27 @@ impl Core {
                 // inbuxa: the trained spam classifier and its trainer state are
                 // blobs stored under fixed names with no blob link, so the walk
                 // over links above never reaches them.
-                let named = NAMED_BLOBS.iter().map(|key| key.to_vec());
-                for key in blobs
+                let keys = blobs
                     .into_iter()
                     .map(|hash| hash.as_slice().to_vec())
-                    .chain(named)
-                {
-                    if let Some(blob) = blob_store
-                        .get_blob(&key, 0..usize::MAX)
-                        .await
-                        .failed("Failed to get blob")
-                    {
+                    .chain(NAMED_BLOBS.iter().map(|key| key.to_vec()))
+                    .collect::<Vec<_>>();
+                // inbuxa: BLOB_TRANSFERS reads in flight, written out in the
+                // order the walk found them
+                let mut reads = futures::stream::iter(keys)
+                    .map(|key| {
+                        let blob_store = blob_store.clone();
+                        async move {
+                            let blob = blob_store
+                                .get_blob(&key, 0..usize::MAX)
+                                .await
+                                .failed("Failed to get blob");
+                            (key, blob)
+                        }
+                    })
+                    .buffered(BLOB_TRANSFERS);
+                while let Some((key, blob)) = reads.next().await {
+                    if let Some(blob) = blob {
                         writer.send((key, blob)).failed("Failed to send key");
                     }
                 }

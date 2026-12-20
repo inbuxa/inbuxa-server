@@ -6,8 +6,9 @@
  * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
-use super::backup::{EXPORT_UNFINISHED, MAGIC_MARKER, S3_EXPORT_MANIFEST};
+use super::backup::{BLOB_TRANSFERS, EXPORT_UNFINISHED, MAGIC_MARKER, S3_EXPORT_MANIFEST};
 use crate::{Core, DATABASE_SCHEMA_VERSION};
+use futures::StreamExt;
 use lz4_flex::frame::FrameDecoder;
 use registry::{
     schema::{
@@ -170,12 +171,12 @@ impl Core {
 
         if !blobs.is_empty() {
             let blob_store = self.imported_blob_store().await;
+            let compression = self.imported_compression().await;
             let mut tasks = Vec::new();
             for path in blobs {
-                let storage = self.storage.clone();
                 let blob_store = blob_store.clone();
                 tasks.push(tokio::spawn(async move {
-                    restore_file(storage.data, blob_store, &path).await;
+                    restore_blobs(blob_store, compression, &path).await;
                 }));
             }
             for task in tasks {
@@ -215,6 +216,20 @@ impl Core {
         }
         println!("Importing blobs into the blob store the export's settings name.");
         store
+    }
+
+    /// inbuxa: the compression the imported settings choose for new blobs.
+    /// An export holds each blob's content without its compression, and this
+    /// process started on an empty store, with the default.
+    async fn imported_compression(&self) -> CompressionAlgo {
+        use registry::{schema::structs::Email, types::ObjectImpl};
+        self.storage
+            .registry
+            .object::<Email>(Email::OBJECT.singleton().id())
+            .await
+            .failed("Failed to read the imported email settings")
+            .unwrap_or_default()
+            .compression_algorithm
     }
 
     /// inbuxa: an export never carries the full-text index. It is built by
@@ -444,6 +459,30 @@ impl Source {
     }
 }
 
+/// inbuxa: a dump of blobs, BLOB_TRANSFERS writes in flight, compressed as
+/// the imported settings say rather than always with LZ4.
+async fn restore_blobs(blob_store: BlobStore, compression: CompressionAlgo, path: &Source) {
+    println!("Importing database dump from {}.", path.describe());
+    write_blobs(&blob_store, compression, &mut path.open()).await;
+}
+
+async fn write_blobs(
+    blob_store: &BlobStore,
+    compression: CompressionAlgo,
+    reader: &mut KeyValueReader,
+) {
+    futures::stream::iter(std::iter::from_fn(|| reader.next()))
+        .map(|(key, value)| {
+            let blob_store = blob_store.clone();
+            async move { blob_store.put_blob(&key, &value, compression).await }
+        })
+        .buffer_unordered(BLOB_TRANSFERS)
+        .for_each(|result| async move {
+            result.failed("Failed to write blob");
+        })
+        .await;
+}
+
 async fn restore_file(store: Store, blob_store: BlobStore, path: &Source) {
     println!("Importing database dump from {}.", path.describe());
 
@@ -451,14 +490,8 @@ async fn restore_file(store: Store, blob_store: BlobStore, path: &Source) {
     let mut batch = BatchBuilder::new();
 
     match reader.subspace {
-        SUBSPACE_BLOBS => {
-            while let Some((key, value)) = reader.next() {
-                blob_store
-                    .put_blob(&key, &value, CompressionAlgo::Lz4)
-                    .await
-                    .failed("Failed to write blob");
-            }
-        }
+        // restore_sources sends blob dumps to restore_blobs
+        SUBSPACE_BLOBS => write_blobs(&blob_store, CompressionAlgo::Lz4, &mut reader).await,
         SUBSPACE_COUNTER | SUBSPACE_QUOTA => {
             while let Some((key, value)) = reader.next() {
                 let class = ValueClass::Any(AnyClass {
