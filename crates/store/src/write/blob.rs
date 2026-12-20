@@ -12,6 +12,7 @@ use crate::{
     ValueKey,
     write::{BatchBuilder, BlobLink, RegistryClass},
 };
+use futures::{StreamExt, TryStreamExt};
 use registry::{
     schema::prelude::Property,
     types::{EnumImpl, id::ObjectId},
@@ -22,6 +23,9 @@ use types::{
     blob::BlobClass,
     blob_hash::{BLOB_HASH_LEN, BlobHash},
 };
+
+/// inbuxa: blob deletes a purge keeps in flight at once.
+const BLOB_PURGE_DELETES: usize = 16;
 
 /// inbuxa: what keeps a blob: an account's document or upload, or a
 /// queued message.
@@ -198,15 +202,27 @@ impl Store {
 
         state.finalize(BlobHash::default());
 
-        // Delete expired or unlinked blobs
-        for (_, op) in &state.delete_keys {
-            if let BlobOp::Commit { hash } = op {
-                blob_store
-                    .delete_blob(hash.as_ref())
-                    .await
-                    .caused_by(trc::location!())?;
-            }
-        }
+        // Delete expired or unlinked blobs. inbuxa: BLOB_PURGE_DELETES at
+        // once; one at a time, a purge against an S3 blob store spends nearly
+        // all its time waiting on round trips. A failed delete still stops
+        // the purge before any hash below is cleared.
+        let hashes = state
+            .delete_keys
+            .iter()
+            .filter_map(|(_, op)| match op {
+                BlobOp::Commit { hash } => Some(hash.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        futures::stream::iter(hashes)
+            .map(|hash| {
+                let blob_store = blob_store.clone();
+                async move { blob_store.delete_blob(hash.as_ref()).await }
+            })
+            .buffer_unordered(BLOB_PURGE_DELETES)
+            .try_for_each(|_| async { Ok(()) })
+            .await
+            .caused_by(trc::location!())?;
 
         // Delete hashes
         let mut batch = BatchBuilder::new();

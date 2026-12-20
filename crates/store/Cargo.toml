@@ -20,7 +20,7 @@ azure_storage_blobs = { version = "0.21.0", default-features = false, features =
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "stream"]}
 tokio = { version = "1.53", features = ["sync", "fs", "io-util"] }
 r2d2 = { version = "0.8.10", optional = true }
-futures = { version = "0.3", optional = true }
+futures = "0.3"
 rand = "0.10.2"
 roaring = "0.11"
 rayon = { version = "1.12", optional = true }
@@ -58,15 +58,15 @@ tokio = { version = "1.53", features = ["full"] }
 # Data Stores
 rocks = ["rocksdb", "rayon", "num_cpus"]
 sqlite = ["rusqlite", "rayon", "r2d2", "num_cpus"]
-postgres = ["tokio-postgres", "deadpool", "deadpool-postgres", "tokio-rustls", "rustls", "aws-lc-rs", "rustls-pki-types", "x509-parser", "futures", "bytes"]
-mysql = ["mysql_async", "futures"]
+postgres = ["tokio-postgres", "deadpool", "deadpool-postgres", "tokio-rustls", "rustls", "aws-lc-rs", "rustls-pki-types", "x509-parser", "bytes"]
+mysql = ["mysql_async"]
 
 # Blob stores
-s3 = ["rust-s3", "dep:reqwest_s3", "futures"]
-azure = ["azure_core", "azure_storage", "azure_storage_blobs", "futures"]
+s3 = ["rust-s3", "dep:reqwest_s3"]
+azure = ["azure_core", "azure_storage", "azure_storage_blobs"]
 
 # In-memory stores
-redis = ["dep:redis", "deadpool", "deadpool/rt_tokio_1", "futures"]
+redis = ["dep:redis", "deadpool", "deadpool/rt_tokio_1"]
 
 test_mode = []
 
