@@ -15,6 +15,31 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.67] - 2026-12-19
+
+27.1-rc.66 with fewer search indexes on PostgreSQL, and exports,
+imports and blob purges that no longer handle one blob at a time.
+
+### Changed
+- PostgreSQL: the email, calendar and contact search tables no longer keep
+  a single-column sort index beside each account-led one. Nothing queried
+  them, and each cost a write on every new message (23 index updates per
+  message, now 16). The first start drops the 11 old indexes without
+  blocking reads or writes; one that can't be dropped is logged and tried
+  again at the next start. (#868)
+- Exports and imports (`--export`, `--import`) move 8 blobs at a time
+  instead of one, and a blob purge deletes 16 at a time. (#869, #870)
+
+### Fixed
+- An import compressed every blob with LZ4, whatever compression the
+  exported settings chose. It now uses the exported setting. (#869)
+
+### Before you upgrade
+- 27.1-rc.66 to 27.1-rc.67 rolls like any update, with no store layout
+  step. Going back to 27.1-rc.66 puts the dropped search indexes back at
+  its first start, which on a large PostgreSQL store takes a while and
+  holds up writes to those tables while it runs.
+
 ## [27.1-rc.66] - 2026-12-18
 
 27.1-rc.65 with one OAuth fix and a newer inbuxa-migrate.
