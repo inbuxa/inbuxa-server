@@ -326,20 +326,25 @@ async fn create_search_tables<T: SearchableField + PsqlSearchField + 'static>(
 
         if field.is_indexed() {
             let column_name = field.sort_column().unwrap_or(field.column());
-            let create_index_query = format!(
-                "CREATE INDEX IF NOT EXISTS idx_{table_name}_{column_name} ON {table_name}({column_name})",
-            );
-            conn.execute(&create_index_query, &[])
-                .await
-                .map_err(into_error)?;
-            // inbuxa: every sorted query is for one account, so an index led
-            // by the account column answers "this account, in this order"
-            // with an ordered scan instead of sorting the account's rows.
-            // The tracing table has no account column.
+            // inbuxa: every query on a table with an account column is for
+            // one account, so an index led by the account column answers
+            // "this account, in this order" with an ordered scan instead of
+            // sorting the account's rows. Such a table gets only that index:
+            // the single-column one earlier releases made beside it is never
+            // used and costs a write on every insert. The tracing table has
+            // no account column and keeps the single-column index.
             if T::primary_keys().contains(&SearchField::AccountId) {
                 let account_column = SearchField::AccountId.column();
                 let create_index_query = format!(
                     "CREATE INDEX IF NOT EXISTS idx_{table_name}_{account_column}_{column_name} ON {table_name}({account_column}, {column_name})",
+                );
+                conn.execute(&create_index_query, &[])
+                    .await
+                    .map_err(into_error)?;
+                drop_unused_index(conn, &format!("idx_{table_name}_{column_name}")).await;
+            } else {
+                let create_index_query = format!(
+                    "CREATE INDEX IF NOT EXISTS idx_{table_name}_{column_name} ON {table_name}({column_name})",
                 );
                 conn.execute(&create_index_query, &[])
                     .await
@@ -399,6 +404,51 @@ async fn try_disable_gin_fastupdate(conn: &Object, index_name: &str) -> trc::Res
     .await
     .map_err(into_error)?;
     Ok(())
+}
+
+/// inbuxa: drops a search index nothing queries any more. Idempotent: a start
+/// that finds no such index does one catalog read. DROP INDEX CONCURRENTLY
+/// blocks neither reads nor writes, but waits for transactions already using
+/// the table, so the wait is capped; a failure is logged and the next start
+/// tries again. A node still on an earlier release puts the index back when
+/// it restarts, and the next start of this release drops it again.
+async fn drop_unused_index(conn: &Object, index_name: &str) {
+    if let Err(err) = try_drop_unused_index(conn, index_name).await {
+        trc::event!(
+            Store(trc::StoreEvent::PostgresqlError),
+            Details = format!("Failed to drop unused search index {index_name}"),
+            Reason = err.to_string(),
+        );
+    }
+}
+
+async fn try_drop_unused_index(conn: &Object, index_name: &str) -> trc::Result<()> {
+    let exists = conn
+        .query_opt(
+            "SELECT 1 FROM pg_class WHERE oid = to_regclass($1) AND relkind = 'i'",
+            &[&index_name],
+        )
+        .await
+        .map_err(into_error)?
+        .is_some();
+    if !exists {
+        return Ok(());
+    }
+    // CONCURRENTLY can't run in a transaction block, so each statement goes
+    // on its own, and the pooled connection gets its lock timeout back
+    // whatever the drop did.
+    conn.batch_execute("SET lock_timeout = '5s'")
+        .await
+        .map_err(into_error)?;
+    let dropped = conn
+        .batch_execute(&format!("DROP INDEX CONCURRENTLY IF EXISTS {index_name}"))
+        .await
+        .map_err(into_error);
+    let reset = conn
+        .batch_execute("RESET lock_timeout")
+        .await
+        .map_err(into_error);
+    dropped.and(reset)
 }
 
 /// Whether a relation's reloptions turn GIN's fastupdate off.
