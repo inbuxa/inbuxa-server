@@ -177,7 +177,7 @@ version = "1"
 optional = true
 
 [dependencies.zip]
-version = "8.5"
+version = "9.0.5"
 features = ["deflate-flate2"]
 optional = true
 default-features = false

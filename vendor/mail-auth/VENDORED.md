@@ -32,6 +32,10 @@ Every changed file carries a Coffey Labs notice in its header.
   still stop at `/`. The `spf_unknown_modifiers_are_ignored` and `mail`
   tests in `tests/src/smtp/inbound/mail.rs` cover it.
 
+- `Cargo.toml`: zip 9.0.5 instead of 8.5, so the server builds one zip, the
+  one with the 9.0.x fixes. The report parsers only open an archive and read
+  its entries in memory (`ZipArchive::new`, `by_index`), which 9.x keeps.
+
 ## Updating
 
 When the server's `Cargo.lock` moves mail-auth to a new version, Cargo stops

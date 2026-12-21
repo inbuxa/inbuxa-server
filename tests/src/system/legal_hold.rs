@@ -585,7 +585,7 @@ pub async fn test(test: &mut TestServer) {
     );
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let names = (0..zip.len())
-        .map(|i| zip.by_index(i).unwrap().name().to_string())
+        .map(|i| zip.by_index(i).unwrap().name().unwrap().into_owned())
         .collect::<Vec<_>>();
     assert!(
         names
