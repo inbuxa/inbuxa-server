@@ -24,7 +24,7 @@ tokio = { version = "1.53", features = ["sync", "rt"] }
 # inbuxa: DLP detectors and attachment text (dlp-and-mail-flow-rules spec)
 regex = "1.13.1"
 aho-corasick = "1.1"
-zip = "8.6"
+zip = "9.0.5"
 quick-xml = "0.41"
 mail-parser = { version = "0.11", features = ["full_encoding"] }
 mail-builder = { version = "1.0" }

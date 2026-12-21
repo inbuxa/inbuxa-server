@@ -763,22 +763,25 @@ mod tests {
         message.write_to_vec().unwrap()
     }
 
-    /// A small ZIP that unpacks to more than a message is read for, and
-    /// says it holds 1,000 bytes.
-    fn bomb() -> Vec<u8> {
+    /// A small ZIP holding one file, `name`, of `size` bytes of `byte`,
+    /// which it declares.
+    fn archive(name: &str, byte: u8, size: usize) -> Vec<u8> {
         let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
         zip.start_file(
-            "a.txt",
+            name,
             SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
         )
         .unwrap();
-        let chunk = vec![b'a'; 1024 * 1024];
-        for _ in 0..(INSPECTION_LIMIT / chunk.len() + 2) {
-            zip.write_all(&chunk).unwrap();
-        }
-        let mut bytes = zip.finish().unwrap().into_inner();
+        zip.write_all(&vec![byte; size]).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// A small ZIP that unpacks to more than a message is read for, and
+    /// says it holds 1,000 bytes.
+    fn bomb() -> Vec<u8> {
+        let mut bytes = archive("a.txt", b'a', INSPECTION_LIMIT + 2 * 1024 * 1024);
         // The uncompressed size, in the local header and the central
-        // directory: nothing checks it against the data
+        // directory
         bytes[22..26].copy_from_slice(&1000u32.to_le_bytes());
         let central = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
         bytes[central + 24..central + 28].copy_from_slice(&1000u32.to_le_bytes());
@@ -786,33 +789,64 @@ mod tests {
     }
 
     /// The inspection limit is one budget for the whole message: what an
-    /// archive unpacks counts against it whether or not it became text, so
-    /// a message of small ZIPs that each unpack to megabytes is unpacked
-    /// once, not once per attachment.
+    /// archive unpacks counts against it, so a message of small ZIPs that
+    /// each unpack to megabytes is unpacked up to the limit once, not once
+    /// per attachment.
     #[test]
     fn one_unpacking_budget_per_message() {
-        let bomb = bomb();
-        assert!(bomb.len() < 64 * 1024, "{}", bomb.len());
-        let mut parts: Vec<_> = (0..20)
-            .map(|i| ("application/zip", format!("{i}.zip"), bomb.clone()))
+        const MIB: usize = 1024 * 1024;
+        // Binary, so each spends what it unpacks and no more
+        let zip = archive("a.bin", 0, MIB);
+        assert!(zip.len() < 64 * 1024, "{}", zip.len());
+        let parts: Vec<_> = (0..20)
+            .map(|i| ("application/zip", format!("{i}.zip"), zip.clone()))
             .collect();
-        parts.push((
-            "text/plain",
-            "last.txt".into(),
-            b"card 4242424242424242".to_vec(),
-        ));
         let started = std::time::Instant::now();
         let extracted = inspect(&with_attachments(parts));
         let elapsed = started.elapsed();
-        assert_eq!(extracted.len(), 21);
+        assert_eq!(extracted.len(), 20);
+        // The first ones are unpacked until the budget can't hold another,
+        // and none after that
+        let read = extracted
+            .iter()
+            .take_while(|e| !matches!(e, Extracted::NotInspectable(_)))
+            .count();
         assert!(
-            extracted
+            (INSPECTION_LIMIT / MIB - 1..=INSPECTION_LIMIT / MIB).contains(&read),
+            "{read} read"
+        );
+        assert!(
+            extracted[read..]
                 .iter()
                 .all(|e| *e == Extracted::NotInspectable(extract::Why::TooLarge)),
             "{:?}",
-            extracted.last()
+            &extracted[read..]
         );
         assert!(elapsed.as_secs() < 20, "{elapsed:?}");
+    }
+
+    /// An archive that unpacks to more than it declares is damaged: reading
+    /// stops at the declared size, so it can't spend the message's budget
+    /// and the attachments after it are still read.
+    #[test]
+    fn archive_larger_than_declared_is_damaged() {
+        let bomb = bomb();
+        assert!(bomb.len() < 64 * 1024, "{}", bomb.len());
+        let extracted = inspect(&with_attachments(vec![
+            ("application/zip", "bomb.zip".into(), bomb),
+            (
+                "text/plain",
+                "last.txt".into(),
+                b"card 4242424242424242".to_vec(),
+            ),
+        ]));
+        assert_eq!(
+            extracted,
+            [
+                Extracted::NotInspectable(extract::Why::Damaged),
+                Extracted::Text("card 4242424242424242".into()),
+            ]
+        );
     }
 
     /// Past a number of attachments the rest aren't read: they can't be

@@ -332,7 +332,11 @@ fn zip(data: &[u8], limits: &Limits, unpacked: &mut u64) -> Extracted {
             return Extracted::NotInspectable(Why::Encrypted);
         }
         declared = declared.saturating_add(entry.size());
-        names.push(entry.name().to_string());
+        // zip 9 refuses a name it can't decode, which is a damaged archive
+        let Ok(name) = entry.name() else {
+            return Extracted::NotInspectable(Why::Damaged);
+        };
+        names.push(name.into_owned());
     }
     if declared > limits.max_unpacked {
         return Extracted::NotInspectable(Why::TooLarge);

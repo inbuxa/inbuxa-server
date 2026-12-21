@@ -296,7 +296,15 @@ impl WebApplicationManager {
 
                 let mut contents = Vec::new();
                 file.read_to_end(&mut contents).map_err(unpack_error)?;
-                let file_name = file.name().to_string();
+                let file_name = file
+                    .name()
+                    .map_err(|err| {
+                        trc::ResourceEvent::Error
+                            .caused_by(trc::location!())
+                            .reason(err)
+                            .details("Failed to read file name from application bundle")
+                    })?
+                    .into_owned();
                 drop(file);
 
                 let path = bundle_path.join(format!("{i:02}"));
