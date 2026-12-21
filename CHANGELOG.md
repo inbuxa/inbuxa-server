@@ -15,6 +15,28 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.68] - 2026-12-21
+
+27.1-rc.67 with zip 9.
+
+### Security
+- zip 9 instead of 8.6, in the server and in the DMARC and TLS report
+  parser, so the build has one zip with its 9.0.x fixes. The 8.6
+  advisories that scanners report (RUSTSEC-2026-0367 to -0369, -0429,
+  -0545 to -0548) don't reach inbuxa: it reads archives in memory and
+  never extracts them to disk, doesn't use the streaming reader or the
+  legacy compression formats, and refuses encrypted entries. (#872)
+
+### Changed
+- An attachment archive whose entry unpacks to more than it declares is
+  now not inspectable as damaged, instead of being read until the
+  message's inspection limit. The attachments after it are still
+  inspected. (#872)
+
+### Before you upgrade
+- 27.1-rc.67 to 27.1-rc.68 rolls like any update, with no store layout
+  step.
+
 ## [27.1-rc.67] - 2026-12-19
 
 27.1-rc.66 with fewer search indexes on PostgreSQL, and exports,
