@@ -11,6 +11,28 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/changelog-check.py`).
 
+## [2026.12.22] - 2026-12-22
+
+2026.12.12 with fixes to IMAP mailboxes open in more than one session, the
+same as in 27.1-rc.70. Upgrading is recommended.
+
+### Fixed
+- IMAP: after another session removed messages from an open mailbox, a
+  command that used message numbers could act on a different message than
+  the one meant: fetch, flag, copy or move it, or delete it. Messages now
+  keep their numbers until the session has been told of the removal.
+  Commands that use UIDs picked the right messages. (#878)
+- IMAP: EXPUNGE no longer answers with an internal server error when
+  another session changes the same messages at that moment. It tries
+  again. (#878)
+- IMAP: FETCH, STORE, COPY, MOVE, SEARCH, THREAD and UIDBATCHES announce
+  new messages before their own replies, and IDLE sends changes that were
+  found but not reported yet. (#878)
+
+### Before you upgrade
+- 2026.12.12 to 2026.12.22 rolls like any update, with no store layout
+  step.
+
 ## [2026.12.12] - 2026-12-12
 
 2026.12.10 with one security fix, the same as in 27.1-rc.63.
