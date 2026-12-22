@@ -130,7 +130,8 @@ impl<T: SessionStream> SessionData<T> {
         message_limit: u32,
         op_start: Instant,
     ) -> trc::Result<()> {
-        self.synchronize_messages(&src_mailbox)
+        // inbuxa: new messages are announced before the reply
+        self.announce_new_messages(&src_mailbox)
             .await
             .imap_ctx(&arguments.tag, trc::location!())?;
 
