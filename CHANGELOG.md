@@ -15,6 +15,24 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.69] - 2026-12-21
+
+27.1-rc.68 with one search fix.
+
+### Fixed
+- Subject searches find the words in a leading `[list]` tag, `Re:` and
+  `Fwd:`, and a quoted full subject, over IMAP and JMAP. The search index
+  kept only what followed them. Sorting by subject still ignores them.
+  (#875)
+
+### Before you upgrade
+- 27.1-rc.68 to 27.1-rc.69 rolls like any update, with no store layout
+  step.
+- Mail that arrived before the update keeps its old index entry, so its
+  tags and prefixes aren't found until its account is reindexed (the
+  reindex accounts store maintenance task). It's heavy on a large store,
+  so nothing queues it for you.
+
 ## [27.1-rc.68] - 2026-12-21
 
 27.1-rc.67 with zip 9.
