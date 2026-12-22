@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::message::{
@@ -20,6 +22,7 @@ use nlp::{
     },
     tokenizers::word::WordTokenizer,
 };
+use std::borrow::Cow;
 use store::{
     ahash::AHashSet,
     backend::MAX_TOKEN_LENGTH,
@@ -138,15 +141,14 @@ impl ArchivedMessageMetadata {
                                     .contains(&SearchField::Email(EmailSearchField::Subject)))
                                 && let Some(subject) = header.value.as_text()
                             {
-                                let subject = thread_name(subject);
-
                                 if part_language.is_unknown() {
-                                    detector.detect(subject, MIN_LANGUAGE_SCORE);
+                                    detector.detect(thread_name(subject), MIN_LANGUAGE_SCORE);
                                 }
+                                let subject = subject_search_text(subject);
 
                                 document.index_text(
                                     SearchField::Email(EmailSearchField::Subject),
-                                    subject,
+                                    &subject,
                                     part_language,
                                 );
                             }
@@ -340,5 +342,45 @@ impl ArchivedMessageMetadata {
             self.rcvd_attach.to_native() & MESSAGE_HAS_ATTACHMENT != 0,
         );
         document
+    }
+}
+
+/// inbuxa: the text a subject is indexed under. Sorting by subject reads the
+/// same field and ignores reply prefixes and list tags, so the base subject
+/// comes first. When that left something out ("Re:", "[list]", "(fwd)"), the
+/// whole subject follows, so those words, and phrases with them, are found.
+fn subject_search_text(subject: &str) -> Cow<'_, str> {
+    let subject = subject.trim();
+    let base = thread_name(subject).trim();
+    if base.is_empty() || base == subject {
+        subject.into()
+    } else {
+        format!("{base} {subject}").into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::subject_search_text;
+
+    #[test]
+    fn subject_keeps_tags_and_sorts_by_base() {
+        for (subject, expected) in [
+            ("Customer feedback #97", "Customer feedback #97"),
+            (
+                "[BENCH] Customer feedback #97",
+                "Customer feedback #97 [BENCH] Customer feedback #97",
+            ),
+            ("Re: Roadmap", "Roadmap Re: Roadmap"),
+            ("Re: [dev] Fwd: Roadmap", "Roadmap Re: [dev] Fwd: Roadmap"),
+            ("Roadmap [draft]", "Roadmap [draft]"),
+            ("[BENCH]", "[BENCH]"),
+            ("Re:", "Re:"),
+            ("", ""),
+        ] {
+            let text = subject_search_text(subject);
+            assert_eq!(text, expected, "{subject:?}");
+            assert!(text.contains(subject), "{subject:?}");
+        }
     }
 }

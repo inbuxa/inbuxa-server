@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use crate::utils::server::TestServer;
@@ -195,4 +197,37 @@ pub async fn test(imap: &mut ImapConnection, imap_check: &mut ImapConnection, te
         } else {
             "COUNT 10 ALL 9,3,7:8,2,6,4:5,1,10"
         }); //6,4:5,1,10,9,3,7:8,2");
+
+    // inbuxa: list tags and reply prefixes are searchable, and sorting by
+    // subject still ignores them.
+    imap.send("CREATE Tagged").await;
+    imap.assert_read(Type::Tagged, ResponseType::Ok).await;
+    for subject in ["[zeta-list] Apples", "Re: Bananas", "Cherries"] {
+        let message = format!("From: a@example.com\r\nSubject: {subject}\r\n\r\nbody\r\n");
+        imap.send(&format!(
+            "APPEND Tagged {{{}+}}\r\n{message}",
+            message.len()
+        ))
+        .await;
+        imap.assert_read(Type::Tagged, ResponseType::Ok).await;
+    }
+    test.wait_for_tasks().await;
+    imap_check.send("SELECT Tagged").await;
+    imap_check.assert_read(Type::Tagged, ResponseType::Ok).await;
+    for (query, expected) in [
+        ("UID SEARCH SUBJECT zeta", "* SEARCH 1"),
+        ("UID SEARCH SUBJECT \"[zeta-list] Apples\"", "* SEARCH 1"),
+        ("UID SEARCH SUBJECT apples", "* SEARCH 1"),
+        ("UID SORT (SUBJECT) UTF-8 ALL", "* SORT 1 2 3"),
+    ] {
+        imap_check.send(query).await;
+        imap_check
+            .assert_read(Type::Tagged, ResponseType::Ok)
+            .await
+            .assert_equals(expected);
+    }
+    imap_check.send("SELECT INBOX").await;
+    imap_check.assert_read(Type::Tagged, ResponseType::Ok).await;
+    imap.send("DELETE Tagged").await;
+    imap.assert_read(Type::Tagged, ResponseType::Ok).await;
 }
