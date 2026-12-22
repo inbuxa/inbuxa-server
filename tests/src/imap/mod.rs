@@ -281,6 +281,8 @@ pub async fn imap_tests() {
     thread::test(&mut imap, &mut imap_check, &test).await;
     idle::test(&mut imap, &mut imap_check, false).await;
     idle::test_pending_changes(&mut imap, &mut imap_check).await;
+    idle::test_pending_expunge_numbers(&mut imap, &mut imap_check).await;
+    idle::test_concurrent_expunge(&test).await;
     idle::test_condstore_status(&test).await;
     idle::test_condstore_fetch(&test).await;
     idle::test_timeout(&test).await;

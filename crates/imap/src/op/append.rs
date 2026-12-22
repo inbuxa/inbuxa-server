@@ -216,7 +216,10 @@ impl<T: SessionStream> SessionData<T> {
                         .await?;
                     }
 
-                    selected_mailbox.append_messages(created_ids, last_change_id);
+                    // inbuxa: the client learns of its own message with EXISTS
+                    self.announce_new_messages(&selected_mailbox)
+                        .await
+                        .imap_ctx(&arguments.tag, trc::location!())?;
                 }
                 _ => {}
             };
