@@ -19,11 +19,15 @@ use imap_proto::{
     parser::parse_sequence_set,
     receiver::{Request, Token},
 };
+use rand::RngExt;
 use registry::schema::{
     enums::{IndexDocumentType, Permission},
     structs::{Task, TaskIndexDocument, TaskStatus},
 };
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use store::{roaring::RoaringBitmap, write::BatchBuilder};
 use trc::AddContext;
 use types::{
@@ -31,6 +35,8 @@ use types::{
     collection::{Collection, VanishedCollection},
     keyword::Keyword,
 };
+
+const MAX_EXPUNGE_RETRIES: u32 = 10;
 
 impl<T: SessionStream> Session<T> {
     pub async fn handle_expunge(
@@ -161,73 +167,90 @@ impl<T: SessionStream> SessionData<T> {
         {
             return Ok(None);
         }
-        let mut deleted_ids = RoaringBitmap::from_iter(
-            self.server
-                .get_cached_messages(account_id)
-                .await
-                .caused_by(trc::location!())?
-                .in_mailbox_with_keyword(mailbox.id.mailbox_id, &Keyword::Deleted)
-                .map(|m| m.document_id),
-        );
+        // inbuxa: another session changing one of these messages fails the write;
+        // the messages are then read again, as they may no longer be \Deleted
+        let mut attempt = 0;
+        loop {
+            let mut deleted_ids = RoaringBitmap::from_iter(
+                self.server
+                    .get_cached_messages(account_id)
+                    .await
+                    .caused_by(trc::location!())?
+                    .in_mailbox_with_keyword(mailbox.id.mailbox_id, &Keyword::Deleted)
+                    .map(|m| m.document_id),
+            );
 
-        // Filter by sequence
-        if let Some(sequence) = &sequence {
-            deleted_ids &= RoaringBitmap::from_iter(sequence.keys());
-        }
+            // Filter by sequence
+            if let Some(sequence) = &sequence {
+                deleted_ids &= RoaringBitmap::from_iter(sequence.keys());
+            }
 
-        // RFC 9738 requires the highest UIDs to be processed first when truncating.
-        // Only messages the session has a UID for can be ordered, so the count that
-        // decides whether to truncate has to come from that same set.
-        let mut limited_uid = None;
-        if deleted_ids.len() > message_limit as u64 {
-            let mut uids = {
-                let state = mailbox.state.lock();
-                deleted_ids
-                    .iter()
-                    .filter_map(|id| state.id_to_imap.get(&id).map(|imap_id| (imap_id.uid, id)))
-                    .collect::<Vec<_>>()
-            };
+            // RFC 9738 requires the highest UIDs to be processed first when truncating.
+            // Only messages the session has a UID for can be ordered, so the count that
+            // decides whether to truncate has to come from that same set.
+            let mut limited_uid = None;
+            if deleted_ids.len() > message_limit as u64 {
+                let mut uids = {
+                    let state = mailbox.state.lock();
+                    deleted_ids
+                        .iter()
+                        .filter_map(|id| state.id_to_imap.get(&id).map(|imap_id| (imap_id.uid, id)))
+                        .collect::<Vec<_>>()
+                };
 
-            if uids.len() > message_limit as usize {
-                let cutoff = uids.len() - message_limit as usize;
-                let (below, lowest, _) = uids.select_nth_unstable(cutoff);
-                limited_uid = Some(lowest.0);
-                for (_, id) in below {
-                    deleted_ids.remove(*id);
+                if uids.len() > message_limit as usize {
+                    let cutoff = uids.len() - message_limit as usize;
+                    let (below, lowest, _) = uids.select_nth_unstable(cutoff);
+                    limited_uid = Some(lowest.0);
+                    for (_, id) in below {
+                        deleted_ids.remove(*id);
+                    }
                 }
             }
-        }
 
-        // Delete ids
-        let mut batch = BatchBuilder::new();
-        let (fully_deleted, thread_ids) = self
-            .email_untag_or_delete(account_id, mailbox.id.mailbox_id, &deleted_ids, &mut batch)
-            .await
-            .caused_by(trc::location!())?;
-        self.server
-            .log_emptied_threads(account_id, &mut batch, thread_ids, &fully_deleted)
-            .await
-            .caused_by(trc::location!())?;
-
-        trc::event!(
-            Imap(trc::ImapEvent::Expunge),
-            SpanId = self.session_id,
-            AccountId = account_id,
-            MailboxId = mailbox.id.mailbox_id,
-            DocumentId = deleted_ids.iter().map(trc::Value::from).collect::<Vec<_>>(),
-            Elapsed = op_start.elapsed()
-        );
-
-        // Write changes on source account
-        if !batch.is_empty() {
-            self.server
-                .commit_batch(batch)
+            // Delete ids
+            let mut batch = BatchBuilder::new();
+            let (fully_deleted, thread_ids) = self
+                .email_untag_or_delete(account_id, mailbox.id.mailbox_id, &deleted_ids, &mut batch)
                 .await
                 .caused_by(trc::location!())?;
-            self.server.notify_task_queue();
-        }
+            self.server
+                .log_emptied_threads(account_id, &mut batch, thread_ids, &fully_deleted)
+                .await
+                .caused_by(trc::location!())?;
 
-        Ok(limited_uid)
+            // Write changes on source account
+            if !batch.is_empty() {
+                match self.server.commit_batch(batch).await {
+                    Ok(_) => self.server.notify_task_queue(),
+                    Err(err) if err.is_assertion_failure() && attempt < MAX_EXPUNGE_RETRIES => {
+                        attempt += 1;
+                        let backoff = rand::rng().random_range(5..=50) * attempt as u64;
+                        tokio::time::sleep(Duration::from_millis(backoff)).await;
+                        continue;
+                    }
+                    Err(err) if err.is_assertion_failure() => {
+                        return Err(trc::ImapEvent::Error
+                            .into_err()
+                            .details("Some messages were modified by another process.")
+                            .code(ResponseCode::InUse)
+                            .caused_by(trc::location!()));
+                    }
+                    Err(err) => return Err(err.caused_by(trc::location!())),
+                }
+            }
+
+            trc::event!(
+                Imap(trc::ImapEvent::Expunge),
+                SpanId = self.session_id,
+                AccountId = account_id,
+                MailboxId = mailbox.id.mailbox_id,
+                DocumentId = deleted_ids.iter().map(trc::Value::from).collect::<Vec<_>>(),
+                Elapsed = op_start.elapsed()
+            );
+
+            return Ok(limited_uid);
+        }
     }
 
     pub async fn email_untag_or_delete(
