@@ -36,6 +36,10 @@ pub mod subscribe;
 pub mod thread;
 pub mod uidbatches;
 
+// inbuxa: how often a change that another session got in the way of is made
+// again
+const MAX_WRITE_RETRIES: u32 = 10;
+
 trait FromModSeq {
     fn from_modseq(modseq: u64) -> Self;
 }

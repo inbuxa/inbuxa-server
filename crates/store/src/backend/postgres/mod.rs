@@ -24,6 +24,7 @@ pub mod lookup;
 pub mod main;
 pub mod read;
 pub mod search;
+pub(crate) mod shared_writes; // inbuxa
 pub mod tls;
 pub mod write;
 
@@ -32,6 +33,8 @@ pub struct PostgresStore {
     pub(crate) ts_configs: AHashSet<&'static str>,
     /// inbuxa: client-side query limits (see backend::query_timeout)
     pub(crate) timeouts: QueryTimeouts,
+    /// inbuxa: mail queue writes waiting to be saved together
+    pub(crate) shared_writes: shared_writes::SharedWrites,
 }
 
 #[inline(always)]

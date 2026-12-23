@@ -9,10 +9,10 @@
 use super::{Mailbox, MailboxId, MailboxState, NextMailboxState, SelectedMailbox, SessionData};
 use crate::core::ImapId;
 use ahash::AHashMap;
-use common::network::SessionStream;
+use common::{MessageStoreCache, network::SessionStream};
 use email::cache::MessageCacheFetch;
 use imap_proto::protocol::{Sequence, expunge, merge_ranges, select::Exists};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 use store::{ValueKey, roaring::RoaringBitmap, write::ValueClass};
 use trc::AddContext;
 use types::{collection::Collection, field::MailboxField};
@@ -29,8 +29,20 @@ impl<T: SessionStream> SessionData<T> {
             .await
             .caused_by(trc::location!())?;
 
+        Ok(Self::mailbox_messages(
+            &cached_messages,
+            mailbox,
+            current_state,
+        ))
+    }
+
+    fn mailbox_messages(
+        cached_messages: &MessageStoreCache,
+        mailbox: &MailboxId,
+        current_state: Option<u64>,
+    ) -> Option<MailboxState> {
         if current_state.is_some_and(|state| state == cached_messages.emails.change_id) {
-            return Ok(None);
+            return None;
         }
 
         // Obtain UID next and assign UIDs
@@ -66,22 +78,38 @@ impl<T: SessionStream> SessionData<T> {
             uid_to_id.insert(uid, message_id);
         }
 
-        Ok(Some(MailboxState {
+        Some(MailboxState {
             total_messages: id_to_imap.len(),
             id_to_imap,
             uid_to_id,
             uid_max,
             modseq: cached_messages.emails.change_id,
             next_state: None,
-        }))
+        })
     }
 
     pub async fn synchronize_messages(&self, mailbox: &SelectedMailbox) -> trc::Result<u64> {
+        self.synchronize_and_get_messages(mailbox)
+            .await
+            .map(|(modseq, _)| modseq)
+    }
+
+    // inbuxa: also returns the messages it compared with, as asking for them
+    // again asks the store again whether anything changed
+    pub async fn synchronize_and_get_messages(
+        &self,
+        mailbox: &SelectedMailbox,
+    ) -> trc::Result<(u64, Arc<MessageStoreCache>)> {
+        let cached_messages = self
+            .server
+            .get_cached_messages(mailbox.id.account_id)
+            .await
+            .caused_by(trc::location!())?;
+
         // Obtain current modseq
         let mut current_modseq = mailbox.state.lock().modseq;
-        if let Some(new_state) = self
-            .fetch_messages(&mailbox.id, current_modseq.into())
-            .await?
+        if let Some(new_state) =
+            Self::mailbox_messages(&cached_messages, &mailbox.id, current_modseq.into())
         {
             // Synchronize messages
             let mut current_state = mailbox.state.lock();
@@ -115,7 +143,7 @@ impl<T: SessionStream> SessionData<T> {
             }));
         }
 
-        Ok(current_modseq)
+        Ok((current_modseq, cached_messages))
     }
 
     pub async fn write_mailbox_changes(
@@ -176,24 +204,36 @@ impl<T: SessionStream> SessionData<T> {
         Ok(())
     }
 
-    pub async fn announce_new_messages(&self, mailbox: &SelectedMailbox) -> trc::Result<()> {
-        self.synchronize_messages(mailbox).await?;
-        self.write_new_messages(mailbox).await
+    pub async fn announce_new_messages(
+        &self,
+        mailbox: &SelectedMailbox,
+    ) -> trc::Result<(u64, Arc<MessageStoreCache>)> {
+        let synchronized = self.synchronize_and_get_messages(mailbox).await?;
+        self.write_new_messages(mailbox).await?;
+        Ok(synchronized)
     }
 
-    pub async fn get_uid_next(&self, mailbox: &MailboxId) -> trc::Result<u32> {
-        self.server
-            .core
-            .storage
-            .data
-            .get_counter(ValueKey {
-                account_id: mailbox.account_id,
+    // inbuxa: the next UID of every mailbox given, asked for together
+    pub async fn get_uids_next(
+        &self,
+        account_id: u32,
+        mailbox_ids: impl IntoIterator<Item = u32>,
+    ) -> trc::Result<AHashMap<u32, u32>> {
+        let keys = mailbox_ids
+            .into_iter()
+            .map(|mailbox_id| ValueKey {
+                account_id,
                 collection: Collection::Mailbox.into(),
-                document_id: mailbox.mailbox_id,
+                document_id: mailbox_id,
                 class: ValueClass::Property(MailboxField::UidCounter.into()),
             })
-            .await
-            .map(|v| (v + 1) as u32)
+            .collect::<Vec<_>>();
+        let counters = self.server.core.storage.data.get_counters(&keys).await?;
+        Ok(keys
+            .into_iter()
+            .zip(counters)
+            .map(|(key, counter)| (key.document_id, (counter + 1) as u32))
+            .collect())
     }
 
     pub fn mailbox_state(&self, mailbox: &MailboxId) -> Option<Mailbox> {

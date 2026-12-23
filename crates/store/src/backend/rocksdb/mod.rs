@@ -10,12 +10,16 @@ use std::sync::Arc;
 
 use rocksdb::{BoundColumnFamily, MultiThreaded, OptimisticTransactionDB};
 
-use crate::{SUBSPACE_BLOBS, SUBSPACE_INDEXES, SUBSPACE_LOGS};
+use crate::{
+    SUBSPACE_BLOBS, SUBSPACE_INDEXES, SUBSPACE_LOGS, SUBSPACE_QUEUE_EVENT, SUBSPACE_TASK_QUEUE,
+};
+use scan_floor::ScanFloor;
 
 pub mod blob;
 pub mod checkpoint; // inbuxa: store-snapshot spec
 pub mod main;
 pub mod read;
+mod scan_floor;
 pub mod write;
 
 static CF_LOGS: &str = crate::subspace_name(SUBSPACE_LOGS);
@@ -33,9 +37,30 @@ impl CfHandle for OptimisticTransactionDB<MultiThreaded> {
     }
 }
 
+// inbuxa: accounts share these by id, and counters by the hash of their key;
+// two that meet only wait for each other
+const ACCOUNT_TURNS: usize = 1024;
+const COUNTER_TURNS: usize = 1024;
+
 pub struct RocksDbStore {
     db: Arc<OptimisticTransactionDB<MultiThreaded>>,
-    worker_pool: rayon::ThreadPool,
+    /// inbuxa: writers to the same account or the same shared counter take
+    /// turns (see `write`)
+    turns: Box<[tokio::sync::Mutex<()>]>,
+    turn_hasher: ahash::RandomState,
+    /// inbuxa: where the live keys of the mail and task queues start
+    mail_queue_floor: ScanFloor,
+    task_queue_floor: ScanFloor,
+}
+
+impl RocksDbStore {
+    fn scan_floor(&self, subspace: u8) -> Option<&ScanFloor> {
+        match subspace {
+            SUBSPACE_QUEUE_EVENT => Some(&self.mail_queue_floor),
+            SUBSPACE_TASK_QUEUE => Some(&self.task_queue_floor),
+            _ => None,
+        }
+    }
 }
 
 #[inline(always)]

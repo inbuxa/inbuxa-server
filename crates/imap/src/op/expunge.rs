@@ -6,7 +6,7 @@
  * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
-use super::{ImapContext, ToModSeq};
+use super::{ImapContext, MAX_WRITE_RETRIES, ToModSeq};
 use crate::core::{ImapId, SavedSearch, SelectedMailbox, Session, SessionData};
 use ahash::AHashMap;
 use common::{network::SessionStream, storage::index::ObjectIndexBuilder};
@@ -35,8 +35,6 @@ use types::{
     collection::{Collection, VanishedCollection},
     keyword::Keyword,
 };
-
-const MAX_EXPUNGE_RETRIES: u32 = 10;
 
 impl<T: SessionStream> Session<T> {
     pub async fn handle_expunge(
@@ -223,7 +221,7 @@ impl<T: SessionStream> SessionData<T> {
             if !batch.is_empty() {
                 match self.server.commit_batch(batch).await {
                     Ok(_) => self.server.notify_task_queue(),
-                    Err(err) if err.is_assertion_failure() && attempt < MAX_EXPUNGE_RETRIES => {
+                    Err(err) if err.is_assertion_failure() && attempt < MAX_WRITE_RETRIES => {
                         attempt += 1;
                         let backoff = rand::rng().random_range(5..=50) * attempt as u64;
                         tokio::time::sleep(Duration::from_millis(backoff)).await;

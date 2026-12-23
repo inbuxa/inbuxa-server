@@ -6,7 +6,7 @@
  * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
-use super::{CF_BLOBS, RocksDbStore};
+use super::{ACCOUNT_TURNS, CF_BLOBS, COUNTER_TURNS, RocksDbStore};
 use crate::*;
 use ::registry::schema::structs;
 use rocksdb::{
@@ -14,7 +14,6 @@ use rocksdb::{
     OptimisticTransactionDB, Options,
 };
 use std::path::PathBuf;
-use tokio::sync::oneshot;
 
 const MIN_WRITE_BUFFER_SIZE: usize = 4 * 1024 * 1024;
 const MAX_WRITE_BUFFER_SIZE: usize = 64 * 1024 * 1024;
@@ -30,6 +29,10 @@ const CHURN_DELETION_RATIO: f64 = 0.5;
 const BYTES_PER_SYNC: u64 = 1024 * 1024;
 const MAX_LOG_FILE_SIZE: usize = 10 * 1024 * 1024;
 const KEEP_LOG_FILE_NUM: usize = 5;
+// inbuxa: a counter's adds are stored one by one and summed by whoever reads
+// it, conflict checks included. After this many in a row the sum is stored
+// instead, or a busy account's quota counter gets slower with every message.
+const MAX_SUCCESSIVE_MERGES: usize = 8;
 
 #[derive(Clone, Copy)]
 enum CfProfile {
@@ -145,17 +148,12 @@ impl RocksDbStore {
             db: OptimisticTransactionDB::open_cf_descriptors(&db_opts, idx_path, cfs)
                 .map_err(|err| format!("Failed to open database: {:?}", err))?
                 .into(),
-            worker_pool: rayon::ThreadPoolBuilder::new()
-                .num_threads(std::cmp::max(
-                    config
-                        .pool_workers
-                        .filter(|v| *v > 0)
-                        .map(|v| v as usize)
-                        .unwrap_or_else(num_cpus::get),
-                    4,
-                ))
-                .build()
-                .map_err(|err| format!("Failed to build worker pool: {:?}", err))?,
+            turns: (0..ACCOUNT_TURNS + COUNTER_TURNS)
+                .map(|_| Default::default())
+                .collect(),
+            turn_hasher: Default::default(),
+            mail_queue_floor: Default::default(),
+            task_queue_floor: Default::default(),
         })))
     }
 
@@ -163,7 +161,7 @@ impl RocksDbStore {
     /// they exist, and returns how many it dropped.
     pub(crate) async fn drop_legacy_subspaces(&self) -> trc::Result<u64> {
         let db = self.db.clone();
-        self.spawn_worker(move || {
+        self.run_blocking(move || {
             let mut dropped = 0;
             for subspace in [LEGACY_SUBSPACE_BITMAP_TEXT, LEGACY_SUBSPACE_BITMAP_TAG] {
                 let name = crate::subspace_name(subspace);
@@ -177,23 +175,29 @@ impl RocksDbStore {
         .await
     }
 
-    pub async fn spawn_worker<U, V>(&self, mut f: U) -> trc::Result<V>
-    where
-        U: FnMut() -> trc::Result<V> + Send,
-        V: Sync + Send + 'static,
-    {
-        let (tx, rx) = oneshot::channel();
+    /// inbuxa: runs a read or a write on the calling thread.
+    ///
+    /// Each one used to go to a pool of worker threads while the caller sat
+    /// blocked until it was done. That freed nothing for other work, and the
+    /// two thread switches cost more than the operation, which mostly finds
+    /// its data in memory. The budget lets other tasks run between the reads
+    /// of a caller that makes many in a row.
+    #[inline(always)]
+    pub(super) async fn run<V>(&self, f: impl FnOnce() -> trc::Result<V>) -> trc::Result<V> {
+        let result = f();
+        tokio::task::consume_budget().await;
+        result
+    }
 
-        self.worker_pool.scope(|s| {
-            s.spawn(|_| {
-                tx.send(f()).ok();
-            });
-        });
-
-        match rx.await {
-            Ok(result) => result,
-            Err(err) => Err(trc::EventType::Server(trc::ServerEvent::ThreadError).reason(err)),
-        }
+    /// inbuxa: maintenance that can take minutes, off the threads that serve
+    /// connections
+    pub(super) async fn run_blocking<V: Send + 'static>(
+        &self,
+        f: impl FnOnce() -> trc::Result<V> + Send + 'static,
+    ) -> trc::Result<V> {
+        tokio::task::spawn_blocking(f)
+            .await
+            .map_err(|err| trc::EventType::Server(trc::ServerEvent::ThreadError).reason(err))?
     }
 }
 
@@ -281,6 +285,7 @@ fn cf_options(profile: CfProfile, cache: &Cache, write_buffer_size: usize) -> Op
             block_opts.set_bloom_filter(BLOOM_BITS_PER_KEY, false);
             opts.set_compression_type(DBCompressionType::None);
             opts.set_merge_operator_associative("merge", numeric_value_merge);
+            opts.set_max_successive_merges(MAX_SUCCESSIVE_MERGES);
         }
         CfProfile::Blob => {
             block_opts.set_bloom_filter(BLOOM_BITS_PER_KEY, false);

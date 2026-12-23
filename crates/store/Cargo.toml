@@ -18,7 +18,7 @@ azure_core = { version = "0.21.0", optional = true }
 azure_storage = { version = "0.21.0", default-features = false, features = ["enable_reqwest_rustls", "hmac_rust"], optional = true }
 azure_storage_blobs = { version = "0.21.0", default-features = false, features = ["enable_reqwest_rustls", "hmac_rust"], optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "stream"]}
-tokio = { version = "1.53", features = ["sync", "fs", "io-util"] }
+tokio = { version = "1.53", features = ["sync", "fs", "io-util", "rt", "time"] }
 r2d2 = { version = "0.8.10", optional = true }
 futures = "0.3"
 rand = "0.10.2"
@@ -56,7 +56,7 @@ tokio = { version = "1.53", features = ["full"] }
 
 [features]
 # Data Stores
-rocks = ["rocksdb", "rayon", "num_cpus"]
+rocks = ["rocksdb", "num_cpus"]
 sqlite = ["rusqlite", "rayon", "r2d2", "num_cpus"]
 postgres = ["tokio-postgres", "deadpool", "deadpool-postgres", "tokio-rustls", "rustls", "aws-lc-rs", "rustls-pki-types", "x509-parser", "bytes"]
 mysql = ["mysql_async"]

@@ -14,7 +14,7 @@ pub mod analysis;
 pub mod dkim;
 pub mod dmarc;
 pub mod inbound;
-pub mod inbuxa_send; // inbuxa: signed server-built mail (scheduled-reports spec, RP-14)
+pub mod inbuxa_send; // inbuxa: server-built mail to accounts here (scheduled-reports spec, RP-14)
 pub mod index;
 pub mod scheduler;
 pub mod send;

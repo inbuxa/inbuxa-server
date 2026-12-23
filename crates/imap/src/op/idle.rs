@@ -331,6 +331,10 @@ impl<T: SessionStream> SessionData<T> {
 
                 if !changed_ids.is_empty() {
                     let op_start = Instant::now();
+                    let synchronized = self
+                        .synchronize_and_get_messages(mailbox)
+                        .await
+                        .caused_by(trc::location!())?;
                     return self
                         .fetch(
                             fetch::Arguments {
@@ -356,6 +360,7 @@ impl<T: SessionStream> SessionData<T> {
                                 include_vanished: false,
                             },
                             mailbox.clone(),
+                            synchronized,
                             true,
                             use_vanished,
                             is_uidonly,

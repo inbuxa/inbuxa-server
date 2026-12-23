@@ -16,9 +16,13 @@ use crate::{
         ValueClass, ValueOp,
     },
 };
-use ahash::AHashMap;
-use deadpool_postgres::{Object, Transaction};
-use futures::{StreamExt, future::BoxFuture, stream::FuturesOrdered};
+use ahash::{AHashMap, AHashSet};
+use deadpool_postgres::{GenericClient, Object};
+use futures::{
+    StreamExt, TryStreamExt,
+    future::{BoxFuture, try_join},
+    stream::FuturesOrdered,
+};
 use rand::RngExt;
 use std::{
     borrow::Cow,
@@ -29,7 +33,7 @@ use std::{
 use tokio_postgres::{IsolationLevel, Statement, error::SqlState, types::ToSql};
 
 #[derive(Debug)]
-enum CommitError {
+pub(super) enum CommitError {
     Postgres(tokio_postgres::Error),
     Internal(trc::Error),
     //Retry,
@@ -44,18 +48,20 @@ enum CommitError {
 // that needs a reply to continue (asserts, merges, AddAndGet) drains the
 // queue first, so the first error reported is the real one and not
 // "current transaction is aborted".
-struct Pipeline<'b, 'a> {
-    trx: &'b Transaction<'a>,
+pub(super) struct Pipeline<'b, C> {
+    trx: &'b C,
     queue: FuturesOrdered<BoxFuture<'b, Result<(), CommitError>>>,
 }
 
 // Owned (or batch-borrowed) statement parameters, so a queued statement can
 // outlive the loop iteration that built it.
-enum Params<'b> {
+pub(super) enum Params<'b> {
     Key(Vec<u8>),
     KeyValue(Vec<u8>, Cow<'b, [u8]>),
     KeyInt(Vec<u8>, i64),
     IntKey(i64, Vec<u8>),
+    Keys(Vec<Vec<u8>>),
+    KeysValues(Vec<Vec<u8>>, Vec<Vec<u8>>),
 }
 
 impl Params<'_> {
@@ -65,12 +71,14 @@ impl Params<'_> {
             Params::KeyValue(k, v) => vec![k, v],
             Params::KeyInt(k, i) => vec![k, i],
             Params::IntKey(i, k) => vec![i, k],
+            Params::Keys(k) => vec![k],
+            Params::KeysValues(k, v) => vec![k, v],
         }
     }
 }
 
-impl<'b, 'a> Pipeline<'b, 'a> {
-    fn new(trx: &'b Transaction<'a>) -> Self {
+impl<'b, C: GenericClient> Pipeline<'b, C> {
+    pub(super) fn new(trx: &'b C) -> Self {
         Pipeline {
             trx,
             queue: FuturesOrdered::new(),
@@ -79,7 +87,7 @@ impl<'b, 'a> Pipeline<'b, 'a> {
 
     // Queues a statement. With `require_row` the statement must touch a row
     // (an UPDATE after a successful assert), otherwise the assert failed.
-    async fn execute(
+    pub(super) async fn execute(
         &mut self,
         statement: Statement,
         params: Params<'b>,
@@ -107,7 +115,7 @@ impl<'b, 'a> Pipeline<'b, 'a> {
         .await
     }
 
-    async fn flush(&mut self) -> Result<(), CommitError> {
+    pub(super) async fn flush(&mut self) -> Result<(), CommitError> {
         while let Some(result) = self.queue.next().await {
             result?;
         }
@@ -115,8 +123,21 @@ impl<'b, 'a> Pipeline<'b, 'a> {
     }
 }
 
+/// inbuxa: the transaction met another one and can be tried again
+pub(super) fn is_retryable(err: &tokio_postgres::Error) -> bool {
+    matches!(
+        err.code(),
+        Some(&SqlState::T_R_SERIALIZATION_FAILURE | &SqlState::T_R_DEADLOCK_DETECTED)
+    )
+}
+
 impl PostgresStore {
     pub(crate) async fn write(&self, mut batch: Batch<'_>) -> trc::Result<AssignedIds> {
+        // inbuxa: mail queue writes all meet at the same counters
+        if let Some(result) = self.write_shared(&batch).await {
+            return result.map(|_| AssignedIds::default());
+        }
+
         let mut conn = self.conn_pool.get().await.map_err(into_pool_error)?;
         let limit = self.timeouts.query;
         let result = tokio::time::timeout(limit, async {
@@ -172,20 +193,21 @@ impl PostgresStore {
         conn: &mut Object,
         batch: &mut Batch<'_>,
     ) -> Result<AssignedIds, CommitError> {
-        let mut account_id = u32::MAX;
-        let mut collection = u8::MAX;
-        let mut document_id = u32::MAX;
-        let mut change_id = 0u64;
-        let mut asserted_values = AHashMap::new();
+        // inbuxa: one statement is a transaction already, and asking for one
+        // around it takes two more round trips
+        if is_one_statement(batch) {
+            return Self::run_ops(&*conn, batch, AssignedIds::default(), AHashMap::new()).await;
+        }
+
         let trx = conn
             .build_transaction()
             .isolation_level(IsolationLevel::ReadCommitted)
             .start()
             .await?;
         let mut result = AssignedIds::default();
-        let has_changes = !batch.changes.is_empty();
+        let found = RowsToAssert::of(batch);
 
-        if has_changes {
+        let found = if !batch.changes.is_empty() {
             // INBUXA: one round trip for every account in the batch, not one each.
             let s = trx
                 .prepare_cached(concat!(
@@ -203,15 +225,47 @@ impl PostgresStore {
                         .await
                         .and_then(|row| row.try_get::<_, i64>(0))
                         .map(|change_id| (account_id, change_id as u64))
+                        .map_err(CommitError::from)
                 });
             }
-            while let Some(next) = queries.next().await {
-                let (account_id, change_id) = next?;
+
+            // inbuxa: the rows to assert are asked for in the same round
+            // trip, behind the change ids, which other writes to the account
+            // wait for from here on
+            let statements = found.prepare(&trx).await?;
+            let (change_ids, found) = try_join(
+                queries.try_collect::<Vec<_>>(),
+                found.fetch(&trx, &statements),
+            )
+            .await?;
+            for (account_id, change_id) in change_ids {
                 result.push_change_id(account_id, change_id);
             }
-        }
+            found
+        } else {
+            let statements = found.prepare(&trx).await?;
+            found.fetch(&trx, &statements).await?
+        };
 
-        let mut pipeline = Pipeline::new(&trx);
+        let result = Self::run_ops(&trx, batch, result, found).await?;
+
+        trx.commit().await.map(|_| result).map_err(Into::into)
+    }
+
+    async fn run_ops<C: GenericClient>(
+        trx: &C,
+        batch: &Batch<'_>,
+        mut result: AssignedIds,
+        mut found: FoundRows,
+    ) -> Result<AssignedIds, CommitError> {
+        let mut account_id = u32::MAX;
+        let mut collection = u8::MAX;
+        let mut document_id = u32::MAX;
+        let mut change_id = 0u64;
+        let mut asserted_values = AHashMap::new();
+        let has_changes = !batch.changes.is_empty();
+
+        let mut pipeline = Pipeline::new(trx);
 
         for op in batch.ops.iter() {
             match op {
@@ -400,9 +454,9 @@ impl PostgresStore {
                             let s = trx
                                 .prepare_cached(&format!(
                                     concat!(
-                                    "INSERT INTO {} (k, v) VALUES ($1, $2) ",
-                                    "ON CONFLICT(k) DO UPDATE SET v = {}.v + EXCLUDED.v RETURNING v"
-                                ),
+                                        "INSERT INTO {} (k, v) VALUES ($1, $2) ",
+                                        "ON CONFLICT(k) DO UPDATE SET v = {}.v + EXCLUDED.v RETURNING v"
+                                    ),
                                     table, table
                                 ))
                                 .await?;
@@ -489,22 +543,34 @@ impl PostgresStore {
                     class,
                     assert_value,
                 } => {
-                    pipeline.flush().await?;
                     let key = class.serialize(account_id, collection, document_id, 0);
-                    let table = crate::subspace_name(class.subspace(collection));
+                    let subspace = class.subspace(collection);
 
-                    let s = trx
-                        .prepare_cached(&format!("SELECT v FROM {} WHERE k = $1 FOR UPDATE", table))
-                        .await?;
-                    let (exists, matches) = trx
-                        .query_opt(&s, &[&key])
-                        .await?
-                        .map(|row| {
-                            row.try_get::<_, &[u8]>(0)
-                                .map_or((true, false), |v| (true, assert_value.matches(v)))
-                        })
-                        .unwrap_or_else(|| (false, assert_value.is_none()));
+                    let (exists, matches) = if let Some(found) =
+                        found.remove(&(subspace, key.clone()))
+                    {
+                        match found {
+                            Some(value) => (true, value.is_some_and(|v| assert_value.matches(&v))),
+                            None => (false, assert_value.is_none()),
+                        }
+                    } else {
+                        pipeline.flush().await?;
+                        let s = trx
+                            .prepare_cached(&format!(
+                                "SELECT v FROM {} WHERE k = $1 FOR UPDATE",
+                                crate::subspace_name(subspace)
+                            ))
+                            .await?;
+                        trx.query_opt(&s, &[&key])
+                            .await?
+                            .map(|row| {
+                                row.try_get::<_, &[u8]>(0)
+                                    .map_or((true, false), |v| (true, assert_value.matches(v)))
+                            })
+                            .unwrap_or_else(|| (false, assert_value.is_none()))
+                    };
                     if !matches {
+                        pipeline.flush().await?;
                         return Err(trc::StoreEvent::AssertValueFailed
                             .into_err()
                             .caused_by(trc::location!())
@@ -516,9 +582,8 @@ impl PostgresStore {
         }
 
         pipeline.flush().await?;
-        drop(pipeline);
 
-        trx.commit().await.map(|_| result).map_err(Into::into)
+        Ok(result)
     }
 
     pub(crate) async fn purge_store(&self) -> trc::Result<()> {
@@ -715,6 +780,115 @@ async fn purge_table(conn: &Object, table: &str) -> trc::Result<()> {
                 None => return Ok(()),
             }
         }
+    }
+}
+
+/// inbuxa: whether the batch comes down to one statement
+fn is_one_statement(batch: &Batch<'_>) -> bool {
+    let mut statements = 0;
+    batch.changes.is_empty()
+        && batch.ops.iter().all(|op| match op {
+            Operation::AccountId { .. }
+            | Operation::Collection { .. }
+            | Operation::DocumentId { .. } => true,
+            Operation::Value { op, .. } if !matches!(op, ValueOp::MergeFnc(_)) => {
+                statements += 1;
+                statements == 1
+            }
+            Operation::Index { .. } => {
+                statements += 1;
+                statements == 1
+            }
+            _ => false,
+        })
+}
+
+/// inbuxa: a row as found: `None` when there is none, and its value unless
+/// that isn't bytes
+type FoundRows = AHashMap<(u8, Vec<u8>), Option<Option<Vec<u8>>>>;
+
+/// inbuxa: the rows a batch asserts. A batch that changes many messages
+/// asserts each of them, and one at a time that was a round trip for every
+/// message, with the account's change id locked throughout. They are locked
+/// and read together instead, before the operations run.
+struct RowsToAssert {
+    keys: Vec<(u8, Vec<Vec<u8>>)>,
+}
+
+impl RowsToAssert {
+    /// Leaves out what the batch itself changes before it asserts it, which
+    /// has to be read when it gets there.
+    fn of(batch: &Batch<'_>) -> Self {
+        let mut tables = AHashMap::<u8, Vec<Vec<u8>>>::new();
+        let mut seen = AHashSet::new();
+        let mut account_id = u32::MAX;
+        let mut collection = u8::MAX;
+        let mut document_id = u32::MAX;
+        if batch
+            .ops
+            .iter()
+            .any(|op| matches!(op, Operation::AssertValue { .. }))
+        {
+            for op in batch.ops.iter() {
+                match op {
+                    Operation::AccountId { account_id: id } => account_id = *id,
+                    Operation::Collection { collection: id } => collection = u8::from(*id),
+                    Operation::DocumentId { document_id: id } => document_id = *id,
+                    Operation::Value { class, .. } => {
+                        seen.insert((
+                            class.subspace(collection),
+                            class.serialize(account_id, collection, document_id, 0),
+                        ));
+                    }
+                    Operation::AssertValue { class, .. } => {
+                        let subspace = class.subspace(collection);
+                        let key = class.serialize(account_id, collection, document_id, 0);
+                        if seen.insert((subspace, key.clone())) {
+                            tables.entry(subspace).or_default().push(key);
+                        }
+                    }
+                    Operation::Index { .. } | Operation::Log { .. } => (),
+                }
+            }
+        }
+        let mut keys = tables.into_iter().collect::<Vec<_>>();
+        keys.sort_unstable();
+        RowsToAssert { keys }
+    }
+
+    async fn prepare(&self, trx: &impl GenericClient) -> Result<Vec<Statement>, CommitError> {
+        let mut statements = Vec::with_capacity(self.keys.len());
+        for (subspace, _) in &self.keys {
+            // In key order, so two batches never wait for each other's rows
+            statements.push(
+                trx.prepare_cached(&format!(
+                    "SELECT k, v FROM {} WHERE k = ANY($1) ORDER BY k FOR UPDATE",
+                    crate::subspace_name(*subspace)
+                ))
+                .await?,
+            );
+        }
+        Ok(statements)
+    }
+
+    async fn fetch(
+        self,
+        trx: &impl GenericClient,
+        statements: &[Statement],
+    ) -> Result<FoundRows, CommitError> {
+        let mut found = FoundRows::new();
+        for ((subspace, keys), statement) in self.keys.into_iter().zip(statements) {
+            for row in trx.query(statement, &[&keys]).await? {
+                found.insert(
+                    (subspace, row.try_get::<_, Vec<u8>>(0)?),
+                    Some(row.try_get::<_, Vec<u8>>(1).ok()),
+                );
+            }
+            for key in keys {
+                found.entry((subspace, key)).or_insert(None);
+            }
+        }
+        Ok(found)
     }
 }
 

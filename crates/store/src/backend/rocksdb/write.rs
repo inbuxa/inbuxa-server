@@ -6,86 +6,198 @@
  * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
-use super::{CF_INDEXES, CF_LOGS, CfHandle, RocksDbStore, into_error};
+use super::{
+    ACCOUNT_TURNS, CF_INDEXES, CF_LOGS, COUNTER_TURNS, CfHandle, RocksDbStore, into_error,
+};
 use crate::{
     Deserialize, IndexKey, Key, LogKey, SUBSPACE_BLOBS, SUBSPACE_COUNTER,
-    SUBSPACE_IN_MEMORY_COUNTER, SUBSPACE_QUOTA,
+    SUBSPACE_IN_MEMORY_COUNTER, SUBSPACE_QUEUE_EVENT, SUBSPACE_QUOTA, SUBSPACE_SEARCH_INDEX,
+    SUBSPACE_TASK_QUEUE,
     backend::deserialize_i64_le,
-    write::{
-        AssignedIds, Batch, MAX_COMMIT_ATTEMPTS, MAX_COMMIT_TIME, MergeResult, Operation,
-        ValueClass, ValueOp,
-    },
+    write::{AssignedIds, Batch, MAX_COMMIT_TIME, MergeResult, Operation, ValueClass, ValueOp},
 };
 use rand::RngExt;
 use rocksdb::{
     BottommostLevelCompaction, BoundColumnFamily, CompactOptions, ErrorKind, IteratorMode,
-    OptimisticTransactionDB, OptimisticTransactionOptions, WriteOptions,
+    OptimisticTransactionDB, OptimisticTransactionOptions, WriteBatchWithTransaction, WriteOptions,
 };
 use std::{
     sync::Arc,
-    thread::sleep,
     time::{Duration, Instant},
 };
+use tokio::sync::MutexGuard;
 
 const BLOB_GC_MIN_GARBAGE: u64 = 256 * 1024 * 1024;
 const BLOB_GC_GARBAGE_RATIO: f64 = 0.25;
+const MAX_BACKOFF_DOUBLINGS: u32 = 6; // inbuxa: up to 64 ms, see `write`
 
 impl RocksDbStore {
     pub(crate) async fn write(&self, mut batch: Batch<'_>) -> trc::Result<AssignedIds> {
-        let db = self.db.clone();
+        // inbuxa: a write that only sets and clears search index keys has
+        // nothing to check: no write reads that index first
+        if let Some(batch) = self.search_index_batch(&batch) {
+            return self
+                .run(|| self.db.write(batch).map_err(into_error))
+                .await
+                .map(|_| AssignedIds::default());
+        }
 
-        self.spawn_worker(move || {
-            let mut txn = RocksDBTransaction {
-                db: &db,
-                cf_indexes: db.cf_handle(CF_INDEXES).unwrap(),
-                cf_logs: db.cf_handle(CF_LOGS).unwrap(),
-                txn_opts: OptimisticTransactionOptions::default(),
-                batch: &mut batch,
-            };
-            txn.txn_opts.set_snapshot(true);
+        // inbuxa: every write to an account takes its next change id, so two
+        // at once always collided and one had to start over. They wait here
+        // for each other instead.
+        let _turns = self.take_turns(&batch).await;
 
-            // Begin write
-            let mut retry_count = 0;
-            let start = Instant::now();
-            loop {
-                match txn.commit() {
-                    Ok(result) => {
-                        return Ok(result);
-                    }
-                    Err(CommitError::Internal(err)) => return Err(err),
-                    Err(CommitError::RocksDB(err)) => match err.kind() {
-                        ErrorKind::Busy | ErrorKind::MergeInProgress | ErrorKind::TryAgain
-                            if retry_count < MAX_COMMIT_ATTEMPTS
-                                && start.elapsed() < MAX_COMMIT_TIME =>
-                        {
-                            let backoff = rand::rng().random_range(50..=300);
-                            sleep(Duration::from_millis(backoff));
-                            retry_count += 1;
-                        }
-                        _ => return Err(into_error(err)),
-                    },
+        // Begin write
+        let mut retry_count = 0u32;
+        let start = Instant::now();
+        loop {
+            match self.run(|| Ok(self.commit(&mut batch))).await? {
+                Ok(result) => {
+                    return Ok(result);
                 }
+                Err(CommitError::Internal(err)) => return Err(err),
+                Err(CommitError::RocksDB(err)) => match err.kind() {
+                    ErrorKind::Busy | ErrorKind::MergeInProgress | ErrorKind::TryAgain
+                        if start.elapsed() < MAX_COMMIT_TIME =>
+                    {
+                        // inbuxa: the other write is done in well under a
+                        // millisecond, so start short and double, and don't
+                        // hold up the thread. The time is the only limit: ten
+                        // short waits can all lose to a busy key.
+                        let limit = 1000u64 << retry_count.min(MAX_BACKOFF_DOUBLINGS);
+                        let backoff = rand::rng().random_range(limit / 2..=limit);
+                        tokio::time::sleep(Duration::from_micros(backoff)).await;
+                        retry_count += 1;
+                    }
+                    _ => return Err(into_error(err)),
+                },
             }
-        })
-        .await
+        }
+    }
+
+    fn commit(&self, batch: &mut Batch<'_>) -> Result<AssignedIds, CommitError> {
+        let mut txn = RocksDBTransaction {
+            store: self,
+            db: &self.db,
+            cf_indexes: self.db.cf_handle(CF_INDEXES).unwrap(),
+            cf_logs: self.db.cf_handle(CF_LOGS).unwrap(),
+            txn_opts: OptimisticTransactionOptions::default(),
+            batch,
+        };
+        txn.txn_opts.set_snapshot(true);
+        txn.commit()
+    }
+
+    /// inbuxa: the turns of every account the batch writes to, and of every
+    /// counter it adds to that accounts share, such as the size of the mail
+    /// queue. Taken in one order, so two batches can't hold what the other
+    /// waits for.
+    async fn take_turns(&self, batch: &Batch<'_>) -> Vec<MutexGuard<'_, ()>> {
+        let mut turns = Vec::new();
+        let mut account_id = u32::MAX;
+        let mut collection = u8::MAX;
+        let mut document_id = u32::MAX;
+        for op in batch.ops.iter() {
+            match op {
+                Operation::AccountId { account_id: id } => {
+                    account_id = *id;
+                    if account_id != u32::MAX {
+                        turns.push(account_id as usize % ACCOUNT_TURNS);
+                    }
+                }
+                Operation::Collection { collection: id } => collection = u8::from(*id),
+                Operation::DocumentId { document_id: id } => document_id = *id,
+                Operation::Value {
+                    class,
+                    op:
+                        ValueOp::AtomicAdd(_) | ValueOp::AddAndGet(_) | ValueOp::AddAndGetExpiring(_, _),
+                } if account_id == u32::MAX
+                    || !matches!(
+                        class,
+                        ValueClass::Quota | ValueClass::DocumentId | ValueClass::ChangeId
+                    ) =>
+                {
+                    let key = (
+                        class.subspace(collection),
+                        class.serialize(account_id, collection, document_id, 0),
+                    );
+                    turns.push(
+                        ACCOUNT_TURNS + self.turn_hasher.hash_one(key) as usize % COUNTER_TURNS,
+                    );
+                }
+                _ => (),
+            }
+        }
+        turns.sort_unstable();
+        turns.dedup();
+        let mut guards = Vec::with_capacity(turns.len());
+        for turn in turns {
+            guards.push(self.turns[turn].lock().await);
+        }
+        guards
+    }
+
+    /// inbuxa: the batch as a plain write batch, if it only sets and clears
+    /// search index keys
+    fn search_index_batch(&self, batch: &Batch<'_>) -> Option<WriteBatchWithTransaction<true>> {
+        let mut account_id = u32::MAX;
+        let mut collection = u8::MAX;
+        let mut document_id = u32::MAX;
+        let mut has_values = false;
+
+        if !batch.changes.is_empty() {
+            return None;
+        }
+        for op in batch.ops.iter() {
+            match op {
+                Operation::Value {
+                    class: ValueClass::SearchIndex(_),
+                    op: ValueOp::Set(_) | ValueOp::Clear,
+                } => has_values = true,
+                Operation::AccountId { .. }
+                | Operation::Collection { .. }
+                | Operation::DocumentId { .. } => (),
+                _ => return None,
+            }
+        }
+        if !has_values {
+            return None;
+        }
+
+        let cf = self.db.subspace_handle(SUBSPACE_SEARCH_INDEX);
+        let mut writes = WriteBatchWithTransaction::<true>::default();
+        for op in batch.ops.iter() {
+            match op {
+                Operation::AccountId { account_id: id } => account_id = *id,
+                Operation::Collection { collection: id } => collection = u8::from(*id),
+                Operation::DocumentId { document_id: id } => document_id = *id,
+                Operation::Value { class, op } => {
+                    let key = class.serialize(account_id, collection, document_id, 0);
+                    match op {
+                        ValueOp::Set(value) => writes.put_cf(&cf, key, value),
+                        _ => writes.delete_cf(&cf, key),
+                    }
+                }
+                _ => (),
+            }
+        }
+        Some(writes)
     }
 
     pub(crate) async fn delete_range(&self, from: impl Key, to: impl Key) -> trc::Result<()> {
         let db = self.db.clone();
-        self.spawn_worker(move || {
-            db.delete_range_cf(
-                &db.cf_handle(crate::subspace_name(from.subspace())).unwrap(),
-                from.serialize(0),
-                to.serialize(0),
-            )
-            .map_err(into_error)
+        let subspace = crate::subspace_name(from.subspace());
+        let (from, to) = (from.serialize(0), to.serialize(0));
+        self.run_blocking(move || {
+            db.delete_range_cf(&db.cf_handle(subspace).unwrap(), from, to)
+                .map_err(into_error)
         })
         .await
     }
 
     pub(crate) async fn purge_store(&self) -> trc::Result<()> {
         let db = self.db.clone();
-        self.spawn_worker(move || {
+        self.run_blocking(move || {
             for subspace in [SUBSPACE_QUOTA, SUBSPACE_COUNTER, SUBSPACE_IN_MEMORY_COUNTER] {
                 let cf = db.cf_handle(crate::subspace_name(subspace)).unwrap();
 
@@ -145,6 +257,7 @@ impl RocksDbStore {
 }
 
 struct RocksDBTransaction<'x, 'y> {
+    store: &'x RocksDbStore,
     db: &'x OptimisticTransactionDB,
     cf_indexes: Arc<BoundColumnFamily<'x>>,
     cf_logs: Arc<BoundColumnFamily<'x>>,
@@ -164,6 +277,8 @@ impl RocksDBTransaction<'_, '_> {
         let mut document_id = u32::MAX;
         let mut change_id = 0u64;
         let mut result = AssignedIds::default();
+        // inbuxa: the keys this write adds to the mail and task queues
+        let mut queued = [Vec::new(), Vec::new()];
         let has_changes = !self.batch.changes.is_empty();
 
         let txn = self
@@ -216,7 +331,16 @@ impl RocksDBTransaction<'_, '_> {
                 }
                 Operation::Value { class, op } => {
                     let key = class.serialize(account_id, collection, document_id, 0);
-                    let cf = self.db.subspace_handle(class.subspace(collection));
+                    let subspace = class.subspace(collection);
+                    let cf = self.db.subspace_handle(subspace);
+
+                    if !matches!(op, ValueOp::Clear) {
+                        match subspace {
+                            SUBSPACE_QUEUE_EVENT => queued[0].push(key.clone()),
+                            SUBSPACE_TASK_QUEUE => queued[1].push(key.clone()),
+                            _ => (),
+                        }
+                    }
 
                     match op {
                         ValueOp::Set(value) => {
@@ -322,6 +446,12 @@ impl RocksDBTransaction<'_, '_> {
             }
         }
 
+        // inbuxa: queue scans that start past these keys stop doing so before
+        // the keys can be seen
+        let [mail, task] = queued;
+        let _mail = (!mail.is_empty()).then(|| self.store.mail_queue_floor.write(mail));
+        let _task = (!task.is_empty()).then(|| self.store.task_queue_floor.write(task));
+
         txn.commit().map(|_| result).map_err(Into::into)
     }
 }
@@ -335,5 +465,189 @@ impl From<rocksdb::Error> for CommitError {
 impl From<trc::Error> for CommitError {
     fn from(err: trc::Error) -> Self {
         CommitError::Internal(err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        IterateParams, Store, ValueKey,
+        backend::rocksdb::RocksDbStore,
+        write::{
+            BatchBuilder, QueueClass, QueueEvent, SearchIndex, SearchIndexClass, SearchIndexId,
+            SearchIndexType, TaskQueueClass, ValueClass,
+        },
+    };
+    use ::registry::schema::structs;
+    use types::collection::Collection;
+
+    async fn open(name: &str) -> (Store, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("inbuxa-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = RocksDbStore::open(structs::RocksDbStore {
+            path: dir.to_string_lossy().into_owned(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        (store, dir)
+    }
+
+    // Writers that all add to one shared counter, as every queued message
+    // does to the size of the queue, and to a few accounts' own. None of them
+    // may fail, and no add may be lost.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn writers_to_one_counter_all_succeed() {
+        let (store, dir) = open("shared-counter").await;
+        let shared = || ValueClass::Queue(QueueClass::QuotaCount(b"all".to_vec()));
+        let mut tasks = Vec::new();
+        for task in 0..32u32 {
+            let store = store.clone();
+            tasks.push(tokio::spawn(async move {
+                for _ in 0..200 {
+                    let mut batch = BatchBuilder::new();
+                    batch.add(shared(), 1);
+                    store.write(batch.build_all()).await.unwrap();
+                    let mut batch = BatchBuilder::new();
+                    batch
+                        .with_account_id(task % 3)
+                        .with_collection(Collection::Email)
+                        .add(ValueClass::Quota, 2)
+                        .add(shared(), -1)
+                        .log_container_insert(types::collection::SyncCollection::Email);
+                    store.write(batch.build_all()).await.unwrap();
+                }
+            }));
+        }
+        for task in tasks {
+            task.await.unwrap();
+        }
+        assert_eq!(
+            store.get_counter(ValueKey::from(shared())).await.unwrap(),
+            0
+        );
+        let mut quota = 0;
+        for account_id in 0..3 {
+            quota += store
+                .get_counter(ValueKey {
+                    account_id,
+                    collection: 0,
+                    document_id: 0,
+                    class: ValueClass::Quota,
+                })
+                .await
+                .unwrap();
+        }
+        assert_eq!(quota, 32 * 200 * 2);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Search index batches skip the conflict checks, but still store and
+    // remove what they say
+    #[tokio::test]
+    async fn search_index_batches_are_written() {
+        let (store, dir) = open("search-index").await;
+        let class = |document_id| {
+            ValueClass::SearchIndex(SearchIndexClass {
+                index: SearchIndex::Email,
+                id: SearchIndexId::Account {
+                    account_id: 7,
+                    document_id,
+                },
+                typ: SearchIndexType::Document,
+            })
+        };
+        let mut batch = BatchBuilder::new();
+        batch.set(class(1), b"one".to_vec()).set(class(2), vec![]);
+        store.write(batch.build_all()).await.unwrap();
+        let mut batch = BatchBuilder::new();
+        batch.clear(class(2)).set(class(3), vec![]);
+        store.write(batch.build_all()).await.unwrap();
+        for (document_id, exists) in [(1, true), (2, false), (3, true)] {
+            assert_eq!(
+                store
+                    .key_exists(ValueKey::from(class(document_id)))
+                    .await
+                    .unwrap(),
+                exists,
+                "{document_id}"
+            );
+        }
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn event(is_task: bool, due: u64, id: u64) -> ValueClass {
+        if is_task {
+            ValueClass::TaskQueue(TaskQueueClass::Due { id, due })
+        } else {
+            ValueClass::Queue(QueueClass::MessageEvent(QueueEvent {
+                due,
+                queue_id: id,
+                queue_name: *b"default\0",
+            }))
+        }
+    }
+
+    async fn queued(store: &Store, is_task: bool) -> Vec<u64> {
+        let mut found = Vec::new();
+        store
+            .iterate(
+                IterateParams::new(
+                    ValueKey::from(event(is_task, 1, 0)),
+                    ValueKey::from(event(is_task, u64::MAX, u64::MAX)),
+                )
+                .ascending()
+                .no_values(),
+                |key, _| {
+                    found.push(u64::from_be_bytes(key[8..16].try_into().unwrap()));
+                    Ok(true)
+                },
+            )
+            .await
+            .unwrap();
+        found
+    }
+
+    // Both queues are scanned from their start again and again while events
+    // are added, some due before those already there, and removed. Every event
+    // must be seen by the first scan that starts after it was written. A task
+    // also has a row of its own, as `schedule_task` writes it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn queue_scans_see_every_event() {
+        let (store, dir) = open("queue-scan").await;
+        let mut tasks = Vec::new();
+        for task in 0..16u64 {
+            let store = store.clone();
+            tasks.push(tokio::spawn(async move {
+                for i in 0..100u64 {
+                    let is_task = task % 2 == 0;
+                    let id = task * 1000 + i;
+                    let due = 1 + (id * 7919) % 5000;
+                    let mut batch = BatchBuilder::new();
+                    if is_task {
+                        batch.set(
+                            ValueClass::TaskQueue(TaskQueueClass::Task { id }),
+                            b"task".to_vec(),
+                        );
+                    }
+                    batch.set(event(is_task, due, id), vec![]);
+                    store.write(batch.build_all()).await.unwrap();
+                    assert!(queued(&store, is_task).await.contains(&id), "{due} {id}");
+                    let mut batch = BatchBuilder::new();
+                    batch.clear(event(is_task, due, id));
+                    store.write(batch.build_all()).await.unwrap();
+                    assert!(!queued(&store, is_task).await.contains(&id), "{due} {id}");
+                }
+            }));
+        }
+        for task in tasks {
+            task.await.unwrap();
+        }
+        assert!(queued(&store, true).await.is_empty());
+        assert!(queued(&store, false).await.is_empty());
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

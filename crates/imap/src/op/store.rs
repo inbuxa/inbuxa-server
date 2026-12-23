@@ -6,7 +6,7 @@
  * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
-use super::{FromModSeq, ImapContext};
+use super::{FromModSeq, ImapContext, MAX_WRITE_RETRIES};
 use crate::{
     core::{SelectedMailbox, Session, SessionData, gate::OpKind},
     spawn_op,
@@ -29,10 +29,14 @@ use imap_proto::{
     receiver::Request,
 };
 use registry::schema::enums::Permission;
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use store::{
     READ_BATCH_SIZE, ValueKey,
     query::log::{Change, Query},
+    rand::{self, RngExt},
     write::{AlignedBytes, Archive, BatchBuilder},
 };
 use trc::AddContext;
@@ -274,232 +278,269 @@ impl<T: SessionStream> SessionData<T> {
         };
 
         // Process each change
+        // inbuxa: another session changing one of these messages fails the
+        // write. Unless the client asked to be told (UNCHANGEDSINCE), the
+        // messages are then read again and changed as they are now.
         let set_keywords = arguments
             .keywords
             .iter()
             .map(|k| Keyword::from(k.clone()))
             .collect::<Vec<_>>();
-        let mut changed_mailboxes = AHashSet::new();
-        let mut batch = BatchBuilder::new();
-
         let ids = ids.into_iter().collect::<Vec<_>>();
-        for chunk in ids.chunks(READ_BATCH_SIZE) {
-            // inbuxa: one round trip per batch of messages instead of one each
-            let keys = chunk
-                .iter()
-                .map(|(id, _)| ValueKey::archive(account_id, Collection::Email, *id))
-                .collect::<Vec<_>>();
-            let archives = self
-                .server
-                .store()
-                .get_values::<Archive<AlignedBytes>>(&keys)
-                .await
-                .imap_ctx(response.tag.as_ref().unwrap(), trc::location!())?;
+        let mut attempt = 0;
+        let mut changed_ids = AHashSet::new();
+        let mut changed_mailboxes = AHashSet::new();
+        loop {
+            items.items.clear();
+            let mut batch = BatchBuilder::new();
 
-            for ((id, imap_id), data_) in chunk.iter().zip(archives) {
-                // Obtain message data
-                let Some(data_) = data_ else {
-                    continue;
-                };
-
-                // Deserialize
-                let data = data_
-                    .to_unarchived::<MessageData>()
+            for chunk in ids.chunks(READ_BATCH_SIZE) {
+                // inbuxa: one round trip per batch of messages instead of one each
+                let keys = chunk
+                    .iter()
+                    .map(|(id, _)| ValueKey::archive(account_id, Collection::Email, *id))
+                    .collect::<Vec<_>>();
+                let archives = self
+                    .server
+                    .store()
+                    .get_values::<Archive<AlignedBytes>>(&keys)
+                    .await
                     .imap_ctx(response.tag.as_ref().unwrap(), trc::location!())?;
-                let mut new_data = data.inner.to_builder();
 
-                // inbuxa: the rights this message allows (see above); flags
-                // the user may not change are left as they are
-                let (may_modify, may_remove) = match &shared_rights {
-                    Some((modify_ids, remove_ids)) => (
-                        new_data
-                            .mailboxes
-                            .iter()
-                            .all(|m| modify_ids.contains(m.mailbox_id)),
-                        new_data
-                            .mailboxes
-                            .iter()
-                            .all(|m| remove_ids.contains(m.mailbox_id)),
-                    ),
-                    None => (true, true),
-                };
-                let may_change = |keyword: &Keyword| {
-                    if keyword == &Keyword::Deleted {
-                        may_remove
-                    } else {
-                        may_modify
-                    }
-                };
+                for ((id, imap_id), data_) in chunk.iter().zip(archives) {
+                    // Obtain message data
+                    let Some(data_) = data_ else {
+                        continue;
+                    };
 
-                // Apply changes
-                match arguments.operation {
-                    Operation::Set if may_modify && may_remove => {
-                        new_data.set_keywords(set_keywords.clone());
-                    }
-                    Operation::Set => {
-                        new_data.keywords.retain(|keyword| {
-                            !may_change(keyword) || set_keywords.contains(keyword)
-                        });
-                        for keyword in set_keywords.iter().filter(|k| may_change(k)) {
-                            new_data.add_keyword(keyword.clone());
+                    // Deserialize
+                    let data = data_
+                        .to_unarchived::<MessageData>()
+                        .imap_ctx(response.tag.as_ref().unwrap(), trc::location!())?;
+                    let mut new_data = data.inner.to_builder();
+
+                    // inbuxa: the rights this message allows (see above); flags
+                    // the user may not change are left as they are
+                    let (may_modify, may_remove) = match &shared_rights {
+                        Some((modify_ids, remove_ids)) => (
+                            new_data
+                                .mailboxes
+                                .iter()
+                                .all(|m| modify_ids.contains(m.mailbox_id)),
+                            new_data
+                                .mailboxes
+                                .iter()
+                                .all(|m| remove_ids.contains(m.mailbox_id)),
+                        ),
+                        None => (true, true),
+                    };
+                    let may_change = |keyword: &Keyword| {
+                        if keyword == &Keyword::Deleted {
+                            may_remove
+                        } else {
+                            may_modify
                         }
-                    }
-                    Operation::Add => {
-                        for keyword in set_keywords.iter().filter(|k| may_change(k)) {
-                            new_data.add_keyword(keyword.clone());
-                        }
-                    }
-                    Operation::Clear => {
-                        for keyword in set_keywords.iter().filter(|k| may_change(k)) {
-                            new_data.remove_keyword(keyword);
-                        }
-                    }
-                }
-                let seen_changed = new_data.has_keyword(&Keyword::Seen)
-                    != data.inner.keywords.iter().any(|k| k == &Keyword::Seen);
+                    };
 
-                if !new_data.has_keyword_changes(data.inner) {
-                    continue;
-                }
-
-                // Train spam filter
-                let mut train_spam = None;
-                for keyword in new_data.added_keywords(data.inner) {
-                    if keyword == &Keyword::Junk {
-                        train_spam = Some(true);
-                        break;
-                    } else if keyword == &Keyword::NotJunk && !data.inner.has_mailbox_id(TRASH_ID) {
-                        // Only train as ham if not in Trash (Apple likes to add NotJunk to trashed items, which would be spammy)
-                        train_spam = Some(false);
-                        break;
-                    }
-                }
-                if train_spam.is_none() {
-                    for keyword in new_data.removed_keywords(data.inner) {
-                        if keyword == &Keyword::Junk {
-                            if !data.inner.has_mailbox_id(TRASH_ID) {
-                                train_spam = Some(false);
+                    // Apply changes
+                    match arguments.operation {
+                        Operation::Set if may_modify && may_remove => {
+                            new_data.set_keywords(set_keywords.clone());
+                        }
+                        Operation::Set => {
+                            new_data.keywords.retain(|keyword| {
+                                !may_change(keyword) || set_keywords.contains(keyword)
+                            });
+                            for keyword in set_keywords.iter().filter(|k| may_change(k)) {
+                                new_data.add_keyword(keyword.clone());
                             }
+                        }
+                        Operation::Add => {
+                            for keyword in set_keywords.iter().filter(|k| may_change(k)) {
+                                new_data.add_keyword(keyword.clone());
+                            }
+                        }
+                        Operation::Clear => {
+                            for keyword in set_keywords.iter().filter(|k| may_change(k)) {
+                                new_data.remove_keyword(keyword);
+                            }
+                        }
+                    }
+                    let seen_changed = new_data.has_keyword(&Keyword::Seen)
+                        != data.inner.keywords.iter().any(|k| k == &Keyword::Seen);
+
+                    let has_changes = new_data.has_keyword_changes(data.inner);
+                    if has_changes {
+                        changed_ids.insert(*id);
+                    } else if !changed_ids.contains(id) {
+                        continue;
+                    }
+
+                    // Train spam filter
+                    let mut train_spam = None;
+                    for keyword in new_data.added_keywords(data.inner) {
+                        if keyword == &Keyword::Junk {
+                            train_spam = Some(true);
+                            break;
+                        } else if keyword == &Keyword::NotJunk
+                            && !data.inner.has_mailbox_id(TRASH_ID)
+                        {
+                            // Only train as ham if not in Trash (Apple likes to add NotJunk to trashed items, which would be spammy)
+                            train_spam = Some(false);
                             break;
                         }
                     }
-                }
-
-                // Convert keywords to flags
-                let flags = if !arguments.is_silent {
-                    new_data
-                        .keywords
-                        .iter()
-                        .cloned()
-                        .map(Flag::from)
-                        .collect::<Vec<_>>()
-                } else {
-                    vec![]
-                };
-
-                // Set all current mailboxes as changed if the Seen tag changed
-                if seen_changed {
-                    for mailbox_id in new_data.mailboxes.iter() {
-                        changed_mailboxes.insert(mailbox_id.mailbox_id);
-                    }
-                }
-
-                // Write changes
-                batch
-                    .with_account_id(account_id)
-                    .with_collection(Collection::Email)
-                    .with_document(*id)
-                    .custom(
-                        ObjectIndexBuilder::new()
-                            .with_current(data)
-                            .with_changes(new_data.seal()),
-                    )
-                    .imap_ctx(response.tag.as_ref().unwrap(), trc::location!())?;
-
-                // Add spam train task
-                if let Some(learn_spam) = train_spam {
-                    self.server
-                        .add_account_spam_sample(
-                            &mut batch,
-                            account_id,
-                            *id,
-                            learn_spam,
-                            true,
-                            self.session_id,
-                        )
-                        .await
-                        .imap_ctx(response.tag.as_ref().unwrap(), trc::location!())?;
-                }
-
-                // Set commit point
-                batch.commit_point();
-
-                // Add item to response
-                if !arguments.is_silent {
-                    let mut data_items = vec![DataItem::Flags { flags }];
-                    if is_uid {
-                        data_items.push(DataItem::Uid { uid: imap_id.uid });
-                    }
-                    items.items.push(FetchItem {
-                        id: if is_uidonly {
-                            imap_id.uid
-                        } else {
-                            imap_id.seqnum
-                        },
-                        is_uidonly,
-                        items: data_items,
-                    });
-                } else if is_condstore {
-                    items.items.push(FetchItem {
-                        id: if is_uidonly {
-                            imap_id.uid
-                        } else {
-                            imap_id.seqnum
-                        },
-                        is_uidonly,
-                        items: if is_uid {
-                            vec![DataItem::Uid { uid: imap_id.uid }]
-                        } else {
-                            vec![]
-                        },
-                    });
-                }
-            }
-        }
-
-        // Log mailbox changes
-        if !changed_mailboxes.is_empty() {
-            for parent_id in changed_mailboxes {
-                batch.log_container_property_change(SyncCollection::Email, parent_id);
-            }
-        }
-
-        // Write changes
-        if !batch.is_empty() {
-            match self
-                .server
-                .commit_batch(batch)
-                .await
-                .and_then(|ids| ids.last_change_id(mailbox.id.account_id))
-                .caused_by(trc::location!())
-            {
-                Ok(change_id) => {
-                    if is_condstore {
-                        let modseq = change_id + 1;
-                        for item in items.items.iter_mut() {
-                            item.items.push(DataItem::ModSeq { modseq });
+                    if train_spam.is_none() {
+                        for keyword in new_data.removed_keywords(data.inner) {
+                            if keyword == &Keyword::Junk {
+                                if !data.inner.has_mailbox_id(TRASH_ID) {
+                                    train_spam = Some(false);
+                                }
+                                break;
+                            }
                         }
                     }
-                }
-                Err(err) if err.is_assertion_failure() => {
-                    items.items.clear();
-                    response.rtype = ResponseType::No;
-                    response.message = "Some messages were modified by another process.".into();
-                }
-                Err(err) => {
-                    return Err(err.id(response.tag.unwrap()));
+
+                    // Convert keywords to flags
+                    let flags = if !arguments.is_silent {
+                        new_data
+                            .keywords
+                            .iter()
+                            .cloned()
+                            .map(Flag::from)
+                            .collect::<Vec<_>>()
+                    } else {
+                        vec![]
+                    };
+
+                    // inbuxa: a message that a write that failed further on had
+                    // changed already only has to be answered for
+                    if has_changes {
+                        // Set all current mailboxes as changed if the Seen tag changed
+                        if seen_changed {
+                            for mailbox_id in new_data.mailboxes.iter() {
+                                changed_mailboxes.insert(mailbox_id.mailbox_id);
+                            }
+                        }
+
+                        // Write changes
+                        batch
+                            .with_account_id(account_id)
+                            .with_collection(Collection::Email)
+                            .with_document(*id)
+                            .custom(
+                                ObjectIndexBuilder::new()
+                                    .with_current(data)
+                                    .with_changes(new_data.seal()),
+                            )
+                            .imap_ctx(response.tag.as_ref().unwrap(), trc::location!())?;
+
+                        // Add spam train task
+                        if let Some(learn_spam) = train_spam {
+                            self.server
+                                .add_account_spam_sample(
+                                    &mut batch,
+                                    account_id,
+                                    *id,
+                                    learn_spam,
+                                    true,
+                                    self.session_id,
+                                )
+                                .await
+                                .imap_ctx(response.tag.as_ref().unwrap(), trc::location!())?;
+                        }
+
+                        // Set commit point
+                        batch.commit_point();
+                    }
+
+                    // Add item to response
+                    if !arguments.is_silent {
+                        let mut data_items = vec![DataItem::Flags { flags }];
+                        if is_uid {
+                            data_items.push(DataItem::Uid { uid: imap_id.uid });
+                        }
+                        items.items.push(FetchItem {
+                            id: if is_uidonly {
+                                imap_id.uid
+                            } else {
+                                imap_id.seqnum
+                            },
+                            is_uidonly,
+                            items: data_items,
+                        });
+                    } else if is_condstore {
+                        items.items.push(FetchItem {
+                            id: if is_uidonly {
+                                imap_id.uid
+                            } else {
+                                imap_id.seqnum
+                            },
+                            is_uidonly,
+                            items: if is_uid {
+                                vec![DataItem::Uid { uid: imap_id.uid }]
+                            } else {
+                                vec![]
+                            },
+                        });
+                    }
                 }
             }
+
+            // Log mailbox changes
+            if !changed_mailboxes.is_empty() {
+                for parent_id in &changed_mailboxes {
+                    batch.log_container_property_change(SyncCollection::Email, *parent_id);
+                }
+            }
+
+            // Write changes
+            let modseq = if !batch.is_empty() {
+                match self
+                    .server
+                    .commit_batch(batch)
+                    .await
+                    .and_then(|ids| ids.last_change_id(mailbox.id.account_id))
+                    .caused_by(trc::location!())
+                {
+                    Ok(change_id) => Some(change_id + 1),
+                    Err(err)
+                        if err.is_assertion_failure()
+                            && arguments.unchanged_since.is_none()
+                            && attempt < MAX_WRITE_RETRIES =>
+                    {
+                        attempt += 1;
+                        let backoff = rand::rng().random_range(5..=50) * attempt as u64;
+                        tokio::time::sleep(Duration::from_millis(backoff)).await;
+                        continue;
+                    }
+                    Err(err) if err.is_assertion_failure() => {
+                        items.items.clear();
+                        response.rtype = ResponseType::No;
+                        response.message = "Some messages were modified by another process.".into();
+                        None
+                    }
+                    Err(err) => {
+                        return Err(err.id(response.tag.unwrap()));
+                    }
+                }
+            } else if is_condstore && !items.items.is_empty() {
+                // Another session made the last of the changes
+                let cache = self
+                    .server
+                    .get_cached_messages(account_id)
+                    .await
+                    .imap_ctx(response.tag.as_ref().unwrap(), trc::location!())?;
+                Some(cache.emails.change_id + 1)
+            } else {
+                None
+            };
+            if is_condstore && let Some(modseq) = modseq {
+                for item in items.items.iter_mut() {
+                    item.items.push(DataItem::ModSeq { modseq });
+                }
+            }
+            break;
         }
 
         trc::event!(

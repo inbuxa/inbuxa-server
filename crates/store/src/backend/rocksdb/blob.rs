@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use std::ops::Range;
@@ -14,8 +16,8 @@ impl RocksDbStore {
         key: &[u8],
         range: Range<usize>,
     ) -> trc::Result<Option<Vec<u8>>> {
-        let db = self.db.clone();
-        self.spawn_worker(move || {
+        let db = &self.db;
+        self.run(|| {
             db.get_pinned_cf(&db.cf_handle(CF_BLOBS).unwrap(), key)
                 .map(|obj| {
                     obj.map(|bytes| {
@@ -35,8 +37,8 @@ impl RocksDbStore {
     }
 
     pub(crate) async fn put_blob(&self, key: &[u8], data: &[u8]) -> trc::Result<()> {
-        let db = self.db.clone();
-        self.spawn_worker(move || {
+        let db = &self.db;
+        self.run(|| {
             db.put_cf(&db.cf_handle(CF_BLOBS).unwrap(), key, data)
                 .map_err(into_error)
         })
@@ -44,8 +46,8 @@ impl RocksDbStore {
     }
 
     pub(crate) async fn delete_blob(&self, key: &[u8]) -> trc::Result<bool> {
-        let db = self.db.clone();
-        self.spawn_worker(move || {
+        let db = &self.db;
+        self.run(|| {
             db.delete_cf(&db.cf_handle(CF_BLOBS).unwrap(), key)
                 .map_err(into_error)
                 .map(|_| true)

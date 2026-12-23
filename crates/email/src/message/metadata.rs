@@ -366,7 +366,10 @@ impl ArchivedMessageMetadata {
         &self.contents[u16::from(message_id) as usize]
     }
 
-    pub fn decode_contents<'x>(&self, raw: ChainedBytes<'x>) -> DecodedParts<'x> {
+    /// inbuxa: `with_parts` decodes the text and binary parts as well, which
+    /// only `part`, `text_part` and `binary_part` need. The nested messages
+    /// are always decoded.
+    pub fn decode_contents<'x>(&self, raw: ChainedBytes<'x>, with_parts: bool) -> DecodedParts<'x> {
         let mut result = DecodedParts {
             raw_messages: Vec::with_capacity(self.contents.len()),
             parts: Vec::new(),
@@ -386,6 +389,9 @@ impl ArchivedMessageMetadata {
                     | ArchivedMetadataPartType::Html
                     | ArchivedMetadataPartType::Binary
                     | ArchivedMetadataPartType::InlineBinary => {
+                        if !with_parts {
+                            continue;
+                        }
                         match result.raw_messages.get(message_id).unwrap() {
                             DecodedRawMessage::Borrowed(bytes) => {
                                 result.parts.push(DecodedPart {

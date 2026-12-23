@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use super::resources_dir;
@@ -55,7 +57,9 @@ pub fn test() {
                 .get(metadata.blob_body_offset.to_native() as usize..)
                 .unwrap_or_default(),
         );
-        let decoded = metadata.decode_contents(raw_message);
+        // inbuxa: as FETCH does it, only the BINARY items get decoded parts
+        let decoded = metadata.decode_contents(raw_message.clone(), false);
+        let decoded_parts = metadata.decode_contents(raw_message, true);
 
         // Serialize body and bodystructure
         for (is_extended, is_utf8) in [(false, false), (true, false), (true, true)] {
@@ -135,7 +139,7 @@ pub fn test() {
                             .serialize(&mut buf, false);
 
                             if is_first {
-                                match metadata.binary(&decoded, &sections, None) {
+                                match metadata.binary(&decoded_parts, &sections, None) {
                                     Ok(Some(contents)) => {
                                         buf.push(b'\n');
                                         DataItem::Binary {
@@ -172,7 +176,8 @@ pub fn test() {
                                     }
                                 }
 
-                                if let Some(size) = metadata.binary_size(&decoded, &sections) {
+                                if let Some(size) = metadata.binary_size(&decoded_parts, &sections)
+                                {
                                     buf.push(b'\n');
                                     DataItem::BinarySize {
                                         sections: sections.clone(),

@@ -8,13 +8,18 @@
 //! digest every server has, making and changing reports, who they may go
 //! to, Send now, and what a tenant administrator sees.
 
+use crate::smtp::inbound::sign::ED25519_KEY;
 use crate::utils::{
     account::Account,
     server::{TestServer, TestServerBuilder},
 };
 use registry::schema::{
+    enums::DkimRotationStage,
     prelude::{ObjectType, Property},
-    structs::{CertificateManagement, DkimManagement, DnsManagement, Domain, Tenant, UserRoles},
+    structs::{
+        CertificateManagement, Dkim1Signature, DkimManagement, DkimSignature, DnsManagement,
+        Domain, SecretKeyFile, SecretText, Tenant, UserRoles,
+    },
 };
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -247,7 +252,7 @@ pub async fn test(test: &mut TestServer) {
     .await;
     assert!(response["notUpdated"][&id].is_object(), "{response}");
 
-    // --- Send now (RP-18), never unsigned (RP-14) ----------------------------
+    // --- Send now (RP-18), signed when there's a key (RP-14) -----------------
     async fn send_now(admin: &Account, id: &str, runs_before: usize) -> Value {
         let (_, response) = call(
             admin,
@@ -271,14 +276,94 @@ pub async fn test(test: &mut TestServer) {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }
-    // The default sender's domain has no DKIM key: refused, with the reason
+    // How many reports arrived, and how many of them are signed
+    async fn arrived(admin: &Account, expected: usize) -> usize {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let response = admin
+                .jmap_request(
+                    &["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+                    json!([
+                        ["Email/query", {
+                            "accountId": admin.id_string(),
+                            "filter": {"subject": "Daily storage"}
+                        }, "0"],
+                        ["Email/get", {
+                            "accountId": admin.id_string(),
+                            "#ids": {"resultOf": "0", "name": "Email/query", "path": "/ids"},
+                            "properties": ["subject", "header:DKIM-Signature"]
+                        }, "1"]
+                    ]),
+                )
+                .await
+                .0;
+            let list = response
+                .pointer("/methodResponses/1/1/list")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if list.len() >= expected {
+                assert_eq!(list.len(), expected, "{response}");
+                return list
+                    .iter()
+                    .filter(|m| m["header:DKIM-Signature"].is_string())
+                    .count();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the report never arrived: {response}"
+            );
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+    // The default sender's domain has no DKIM key: sent unsigned (#879)
     let run = send_now(admin, &id, 0).await;
     assert_eq!(run["byHand"], true, "{run}");
+    assert_eq!(run["status"], "sent", "{run}");
+    assert!(run["reason"].is_null(), "{run}");
+    assert_eq!(run["recipients"], 1, "{run}");
+    assert_eq!(arrived(admin, 1).await, 0, "signed without a key");
+
+    // A domain with a key that can't be read is a fault: not sent, with the
+    // reason
+    let broken = admin
+        .registry_create_object(Domain {
+            name: "broken-key.example.org".to_string(),
+            is_enabled: true,
+            certificate_management: CertificateManagement::Manual,
+            dns_management: DnsManagement::Manual,
+            dkim_management: DkimManagement::Manual,
+            ..Default::default()
+        })
+        .await;
+    let key_file = test.temp_dir.path.join("reports-dkim.pem");
+    std::fs::write(&key_file, ED25519_KEY).unwrap();
+    admin
+        .registry_create_object(DkimSignature::Dkim1Ed25519Sha256(Dkim1Signature {
+            stage: DkimRotationStage::Active,
+            selector: "ed".to_string(),
+            domain_id: broken,
+            private_key: SecretText::File(SecretKeyFile {
+                file_path: key_file.to_string_lossy().into_owned(),
+            }),
+            ..Default::default()
+        }))
+        .await;
+    std::fs::remove_file(&key_file).unwrap();
+    let (_, response) = call(
+        admin,
+        "inbuxa:ScheduledReportSettings/set",
+        json!({"update": {"singleton": {"fromAddress": "reports@broken-key.example.org"}}}),
+    )
+    .await;
+    assert!(response["notUpdated"].is_null(), "{response}");
+    let run = send_now(admin, &id, 1).await;
     assert_eq!(run["status"], "failed", "{run}");
-    assert!(
-        run["reason"].as_str().unwrap_or_default().contains("DKIM"),
+    assert_eq!(
+        run["reason"], "The DKIM keys for broken-key.example.org couldn't be read.",
         "{run}"
     );
+
     // A domain with keys signs it, and the queue takes it
     let (_, response) = call(
         admin,
@@ -299,10 +384,15 @@ pub async fn test(test: &mut TestServer) {
     )
     .await;
     assert!(response["notUpdated"].is_null(), "{response}");
-    let run = send_now(admin, &id, 1).await;
+    let run = send_now(admin, &id, 2).await;
     assert_eq!(run["status"], "sent", "{run}");
     assert_eq!(run["recipients"], 1, "{run}");
     assert!(run["size"].as_u64().unwrap() > 500, "{run}");
+    assert_eq!(
+        arrived(admin, 2).await,
+        1,
+        "not signed with the domain's key"
+    );
 
     // --- Who it comes from (RP-20) -------------------------------------------
     let (_, response) = call(
