@@ -10,8 +10,8 @@
 //! claimed with the task lock, keyed by report and due time, and the due
 //! time is recorded on the report, so it goes once however many nodes there
 //! are (RP-16). The report is built from what the server already keeps
-//! (RP-1 to RP-8) and mailed signed (RP-14) to accounts on this server
-//! (RP-23).
+//! (RP-1 to RP-8) and mailed to accounts on this server (RP-23), signed
+//! when the sender's domain has a key (RP-14).
 
 use common::{BuildServer, Inner, KV_LOCK_TASK, Server, telemetry::metrics::store::StoredMetric};
 use inbuxa_features::{
@@ -30,7 +30,7 @@ use registry::{
     },
     types::EnumImpl,
 };
-use smtp::reporting::inbuxa_send::send_signed;
+use smtp::reporting::inbuxa_send::send_to_accounts;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -202,7 +202,7 @@ async fn run(server: &Server, report: &Report, from: u64, to: u64, by_hand: bool
         &recipients,
     );
     let size = message.len() as u64;
-    match send_signed(server, &from_address, &recipients, &message, &sign_domain).await {
+    match send_to_accounts(server, &from_address, &recipients, &message, &sign_domain).await {
         Ok(()) => Outcome {
             run: Run {
                 at: started,
