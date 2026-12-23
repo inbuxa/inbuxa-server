@@ -15,6 +15,47 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.72] - 2026-12-23
+
+27.1-rc.71 with a search fix for servers on PostgreSQL, netcup's REST API as
+a DNS provider, and fixes to DNS updates at several providers. Upgrading is
+recommended if you use PostgreSQL or automatic DNS updates.
+
+### Added
+- DNS providers: netcup's REST API, for domains on its CloudDNS. The type is
+  **Netcup CloudDNS (REST API)**, and it takes one API key. The Netcup type
+  there was keeps using the older API, for domains that aren't on CloudDNS.
+  It's tested against a simulated netcup, not yet a real account, so reports
+  are welcome. (#883)
+
+### Changed
+- ClouDNS: TLSA records are published too. (#883)
+- hosting.de: an update waits up to five minutes while the zone is blocked by
+  another change. It used to fail at once. (#883)
+
+### Fixed
+- PostgreSQL: a text search finds every message that contains the exact word.
+  A message whose text was taken for another language than English could be
+  left out. Very common English words, such as "above", still aren't
+  indexed. (#881)
+- PostgreSQL: a message with more than about 1 MB of text and a web address
+  in it is indexed for search. It failed, and the messages indexed together
+  with it had to wait. (#881)
+- DNS updates at Azure, Cloudflare (internationalized domain names),
+  DNSMadeEasy, EdgeDNS, hosting.de, Infomaniak, LuaDNS, OVH, Route 53 and
+  Tencent Cloud: records that were refused, not recognized or added twice.
+  (#883)
+
+### Before you upgrade
+- 27.1-rc.71 to 27.1-rc.72 rolls like any update, with no store layout
+  step.
+- PostgreSQL: mail that arrived before the update keeps its old index entry,
+  so the search fix doesn't cover it until its account is reindexed (the
+  reindex accounts store maintenance task). It's heavy on a large store, so
+  nothing queues it for you.
+- Going back to 27.1-rc.71: delete a DNS provider of the new netcup type
+  first. The older version can't read it.
+
 ## [27.1-rc.71] - 2026-12-22
 
 27.1-rc.70 with faster mail delivery and IMAP, and fixes to IMAP flag
