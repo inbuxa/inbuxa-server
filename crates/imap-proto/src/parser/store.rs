@@ -96,6 +96,8 @@ impl Request<Command> {
 
         // Flags
         let mut keywords = Vec::new();
+        // inbuxa: an empty list is a list too (RFC 9051 `flag-list`)
+        let mut is_list = false;
         match tokens
             .next()
             .ok_or_else(|| bad(self.tag.to_compact_string(), "Missing flags to set."))?
@@ -117,6 +119,7 @@ impl Request<Command> {
                             );
                         }
                         Token::ParenthesisClose => {
+                            is_list = true;
                             break;
                         }
                         _ => {
@@ -138,7 +141,7 @@ impl Request<Command> {
             }
         }
 
-        if !keywords.is_empty() || operation == Operation::Set {
+        if !keywords.is_empty() || is_list || operation == Operation::Set {
             Ok(store::Arguments {
                 tag: self.tag,
                 sequence_set,
@@ -212,6 +215,17 @@ mod tests {
                     keywords: vec![Flag::Deleted],
                     tag: "d105".into(),
                     unchanged_since: Some(320162338),
+                },
+            ),
+            (
+                "A005 STORE 1 +FLAGS ()\r\n",
+                store::Arguments {
+                    sequence_set: Sequence::Number { value: 1 },
+                    is_silent: false,
+                    operation: Operation::Add,
+                    keywords: vec![],
+                    tag: "A005".into(),
+                    unchanged_since: None,
                 },
             ),
         ] {

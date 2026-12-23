@@ -178,8 +178,17 @@ pub async fn test(imap: &mut ImapConnection, imap_check: &mut ImapConnection) {
         "_x FETCH 1 (UID)\r\n"
     ))
     .await;
-    imap.assert_read(Type::Tagged, ResponseType::Ok)
-        .await
+    // inbuxa: the two are worked on side by side and may be answered in
+    // either order (RFC 9051 5.5), so the first answer can come second
+    let mut lines = imap.assert_read(Type::Tagged, ResponseType::Ok).await;
+    for _ in 0..10 {
+        if lines.iter().any(|line| line.starts_with("_p ")) {
+            break;
+        }
+        imap.send("NOOP").await;
+        lines.extend(imap.assert_read(Type::Tagged, ResponseType::Ok).await);
+    }
+    lines
         .assert_contains("_p BAD")
         .assert_contains("* 1 FETCH (UID 1");
 

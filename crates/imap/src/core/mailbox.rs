@@ -126,6 +126,23 @@ impl<T: SessionStream> SessionData<T> {
             last_change_id: cache.last_change_id,
         };
 
+        let uids_next = self
+            .get_uids_next(
+                account_id,
+                cache
+                    .mailboxes
+                    .items
+                    .iter()
+                    .map(|mailbox| mailbox.document_id)
+                    .filter(|id| {
+                        shared_mailbox_ids
+                            .as_ref()
+                            .is_none_or(|ids| ids.contains(*id))
+                    }),
+            )
+            .await
+            .caused_by(trc::location!())?;
+
         for mailbox in &cache.mailboxes.items {
             if shared_mailbox_ids
                 .as_ref()
@@ -186,13 +203,7 @@ impl<T: SessionStream> SessionData<T> {
                         .in_mailbox_with_keyword(mailbox.document_id, &Keyword::Deleted)
                         .count() as u64,
                     uid_validity: mailbox.uid_validity as u64,
-                    uid_next: self
-                        .get_uid_next(&MailboxId {
-                            account_id,
-                            mailbox_id: mailbox.document_id,
-                        })
-                        .await
-                        .caused_by(trc::location!())? as u64,
+                    uid_next: uids_next.get(&mailbox.document_id).copied().unwrap_or(1) as u64,
                     total_deleted_storage: None,
                     size: None,
                 },

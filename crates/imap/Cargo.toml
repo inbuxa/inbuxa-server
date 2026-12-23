@@ -21,6 +21,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 parking_lot = "0.12"
 ahash = { version = "0.8" }
 md5 = "0.8.1"
+memchr = "2"
 rand = "0.10.2"
 compact_str = "0.10.0"
 

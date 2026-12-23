@@ -12,7 +12,7 @@ use crate::{
     spawn_op,
 };
 use ahash::AHashMap;
-use common::{network::SessionStream, storage::index::ObjectIndexBuilder};
+use common::{MessageStoreCache, network::SessionStream, storage::index::ObjectIndexBuilder};
 use email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess},
     message::metadata::{
@@ -117,18 +117,22 @@ impl<T: SessionStream> Session<T> {
                 match op {
                     Ok((is_uid, enabled_condstore, arguments)) => {
                         // inbuxa: new messages are announced before their data
-                        if let Err(err) = data
+                        let synchronized = match data
                             .announce_new_messages(&mailbox)
                             .await
                             .imap_ctx(&arguments.tag, trc::location!())
                         {
-                            data.write_error(err).await?;
-                            continue;
-                        }
+                            Ok(synchronized) => synchronized,
+                            Err(err) => {
+                                data.write_error(err).await?;
+                                continue;
+                            }
+                        };
                         match data
                             .fetch(
                                 arguments,
                                 mailbox.clone(),
+                                synchronized,
                                 is_uid,
                                 is_qresync,
                                 is_uidonly,
@@ -173,6 +177,8 @@ impl<T: SessionStream> SessionData<T> {
         &self,
         mut arguments: Arguments,
         mailbox: Arc<SelectedMailbox>,
+        // inbuxa: what `announce_new_messages` found just before
+        (mut modseq, mut message_cache): (u64, Arc<MessageStoreCache>),
         is_uid: bool,
         is_qresync: bool,
         is_uidonly: bool,
@@ -198,12 +204,7 @@ impl<T: SessionStream> SessionData<T> {
             }
         }
 
-        // Resync messages if needed
         let account_id = mailbox.id.account_id;
-        let mut modseq = self
-            .synchronize_messages(&mailbox)
-            .await
-            .imap_ctx(&arguments.tag, trc::location!())?;
 
         // Convert IMAP ids to JMAP ids.
         let mut ids = mailbox
@@ -314,6 +315,13 @@ impl<T: SessionStream> SessionData<T> {
         // Build properties list
         let mut set_seen_flags = false;
         let mut needs_blobs = false;
+        // inbuxa: only the BINARY items look at decoded parts
+        let needs_decoded_parts = arguments.attributes.iter().any(|attribute| {
+            matches!(
+                attribute,
+                Attribute::Binary { .. } | Attribute::BinarySize { .. }
+            )
+        });
 
         for attribute in &arguments.attributes {
             match attribute {
@@ -389,269 +397,281 @@ impl<T: SessionStream> SessionData<T> {
             .iter()
             .map(|id| trc::Value::from(id.2))
             .collect::<Vec<_>>();
-        let message_cache = self
-            .server
-            .get_cached_messages(account_id)
-            .await
-            .imap_ctx(&arguments.tag, trc::location!())?;
-
-        for chunk in ids.chunks(READ_BATCH_SIZE) {
-            // inbuxa: the metadata of a batch of messages in one round trip,
-            // and the message data of those about to be marked \Seen in a
-            // second, instead of one or two round trips per message
-            let keys = chunk
-                .iter()
-                .map(|(_, _, id)| {
-                    ValueKey::property(account_id, Collection::Email, *id, EmailField::Metadata)
-                })
-                .collect::<Vec<_>>();
-            let metadatas = self
+        if arguments.changed_since.is_some() {
+            // The change log was read after the messages were
+            message_cache = self
                 .server
-                .store()
-                .get_values::<Archive<AlignedBytes>>(&keys)
+                .get_cached_messages(account_id)
                 .await
                 .imap_ctx(&arguments.tag, trc::location!())?;
-            let mut seen_archives = chunk
-                .iter()
-                .map(|_| None::<Archive<AlignedBytes>>)
-                .collect::<Vec<_>>();
-            if set_seen_flags {
-                let unseen = chunk
+        }
+
+        // inbuxa: answers wait here until there are enough of them for a
+        // write of their own, as one write per message costs more than the
+        // message. What is ready is sent whether or not the loop succeeds.
+        let mut replies = Vec::new();
+        let result = async {
+            for chunk in ids.chunks(READ_BATCH_SIZE) {
+                // inbuxa: the metadata of a batch of messages in one round trip,
+                // and the message data of those about to be marked \Seen in a
+                // second, instead of one or two round trips per message
+                let keys = chunk
                     .iter()
-                    .enumerate()
-                    .filter(|(_, (_, _, id))| {
-                        message_cache
-                            .email_by_id(id)
-                            .is_some_and(|data| !message_cache.has_keyword(data, &Keyword::Seen))
+                    .map(|(_, _, id)| {
+                        ValueKey::property(account_id, Collection::Email, *id, EmailField::Metadata)
                     })
-                    .map(|(pos, (_, _, id))| (pos, *id))
                     .collect::<Vec<_>>();
-                if !unseen.is_empty() {
-                    let keys = unseen
+                let metadatas = self
+                    .server
+                    .store()
+                    .get_values::<Archive<AlignedBytes>>(&keys)
+                    .await
+                    .imap_ctx(&arguments.tag, trc::location!())?;
+                let mut seen_archives = chunk
+                    .iter()
+                    .map(|_| None::<Archive<AlignedBytes>>)
+                    .collect::<Vec<_>>();
+                if set_seen_flags {
+                    let unseen = chunk
                         .iter()
-                        .map(|(_, id)| ValueKey::archive(account_id, Collection::Email, *id))
+                        .enumerate()
+                        .filter(|(_, (_, _, id))| {
+                            message_cache.email_by_id(id).is_some_and(|data| {
+                                !message_cache.has_keyword(data, &Keyword::Seen)
+                            })
+                        })
+                        .map(|(pos, (_, _, id))| (pos, *id))
                         .collect::<Vec<_>>();
-                    for ((pos, _), archive) in unseen.into_iter().zip(
-                        self.server
-                            .store()
-                            .get_values::<Archive<AlignedBytes>>(&keys)
-                            .await
-                            .imap_ctx(&arguments.tag, trc::location!())?,
-                    ) {
-                        seen_archives[pos] = archive;
+                    if !unseen.is_empty() {
+                        let keys = unseen
+                            .iter()
+                            .map(|(_, id)| ValueKey::archive(account_id, Collection::Email, *id))
+                            .collect::<Vec<_>>();
+                        for ((pos, _), archive) in unseen.into_iter().zip(
+                            self.server
+                                .store()
+                                .get_values::<Archive<AlignedBytes>>(&keys)
+                                .await
+                                .imap_ctx(&arguments.tag, trc::location!())?,
+                        ) {
+                            seen_archives[pos] = archive;
+                        }
                     }
                 }
-            }
 
-            for (&(seqnum, uid, id), (metadata_, seen_archive)) in
-                chunk.iter().zip(metadatas.into_iter().zip(seen_archives))
-            {
-                // Obtain attributes and keywords
-                let (metadata_, data) = if let (Some(email), Some(data)) =
-                    (metadata_, message_cache.email_by_id(&id))
+                for (&(seqnum, uid, id), (metadata_, seen_archive)) in
+                    chunk.iter().zip(metadatas.into_iter().zip(seen_archives))
                 {
-                    (email, data)
-                } else {
-                    trc::event!(
-                        Store(trc::StoreEvent::NotFound),
-                        AccountId = account_id,
-                        DocumentId = id,
-                        Collection = Collection::Email,
-                        Details = "Message metadata not found.",
-                        CausedBy = trc::location!(),
-                    );
-                    continue;
-                };
-                let metadata = metadata_
-                    .unarchive::<MessageMetadata>()
-                    .imap_ctx(&arguments.tag, trc::location!())?;
-                let raw_body;
-
-                // Fetch and parse blob
-                let mut raw_message = ChainedBytes::new(metadata.raw_headers.as_ref());
-                if needs_blobs {
-                    // Retrieve raw message if needed
-                    raw_body = self
-                        .server
-                        .get_message_blob(metadata.blob_hash.0.as_slice(), 0..usize::MAX)
-                        .await
-                        .imap_ctx(&arguments.tag, trc::location!())?;
-
-                    if let Some(raw_body) = &raw_body {
-                        raw_message.append(
-                            raw_body
-                                .get(metadata.blob_body_offset.to_native() as usize..)
-                                .unwrap_or_default(),
-                        );
+                    // Obtain attributes and keywords
+                    let (metadata_, data) = if let (Some(email), Some(data)) =
+                        (metadata_, message_cache.email_by_id(&id))
+                    {
+                        (email, data)
                     } else {
                         trc::event!(
                             Store(trc::StoreEvent::NotFound),
                             AccountId = account_id,
                             DocumentId = id,
                             Collection = Collection::Email,
-                            BlobId = metadata.blob_hash.0.as_slice(),
-                            Details = "Blob not found.",
+                            Details = "Message metadata not found.",
                             CausedBy = trc::location!(),
                         );
-
                         continue;
-                    }
-                }
+                    };
+                    let metadata = metadata_
+                        .unarchive::<MessageMetadata>()
+                        .imap_ctx(&arguments.tag, trc::location!())?;
+                    let raw_body;
 
-                let message = &metadata.contents[0];
-                let decoded = metadata.decode_contents(raw_message.clone());
+                    // Fetch and parse blob
+                    let mut raw_message = ChainedBytes::new(metadata.raw_headers.as_ref());
+                    if needs_blobs {
+                        // Retrieve raw message if needed
+                        raw_body = self
+                            .server
+                            .get_message_blob(metadata.blob_hash.0.as_slice(), 0..usize::MAX)
+                            .await
+                            .imap_ctx(&arguments.tag, trc::location!())?;
 
-                // Build response
-                let mut items = Vec::with_capacity(arguments.attributes.len());
-                let set_seen_flag =
-                    set_seen_flags && !message_cache.has_keyword(data, &Keyword::Seen);
-                // inbuxa: the answer for one message is built whole before it
-                // is written, so it holds at most four copies of the message
-                let answer_limit = (data.size as usize).saturating_mul(4) + 64 * 1024;
-                let mut answer_size = 0usize;
-
-                for attribute in &arguments.attributes {
-                    let items_before = items.len();
-                    match attribute {
-                        Attribute::Envelope => {
-                            items.push(DataItem::Envelope {
-                                envelope: message.envelope(),
-                            });
-                        }
-                        Attribute::Flags => {
-                            let mut flags = message_cache
-                                .expand_keywords(data)
-                                .map(Flag::from)
-                                .collect::<Vec<_>>();
-                            if set_seen_flag {
-                                flags.push(Flag::Seen);
-                            }
-                            items.push(DataItem::Flags { flags });
-                        }
-                        Attribute::InternalDate => {
-                            items.push(DataItem::InternalDate {
-                                date: (metadata.rcvd_attach.to_native() & MESSAGE_RECEIVED_MASK)
-                                    as i64,
-                            });
-                        }
-                        Attribute::Preview { .. } => {
-                            items.push(DataItem::Preview {
-                                contents: if !metadata.preview.is_empty() {
-                                    Some(metadata.preview.as_bytes().into())
-                                } else {
-                                    None
-                                },
-                            });
-                        }
-                        Attribute::Rfc822Size => {
-                            items.push(DataItem::Rfc822Size {
-                                size: data.size as usize,
-                            });
-                        }
-                        Attribute::Uid => {
-                            items.push(DataItem::Uid { uid });
-                        }
-                        Attribute::Rfc822 => {
-                            items.push(DataItem::Rfc822 {
-                                contents: raw_message.get_full_range(),
-                            });
-                        }
-                        Attribute::Rfc822Header => {
-                            let contents = raw_message.get_slice_range(
-                                0..u32::from(metadata.root_part().offset_body) as usize,
+                        if let Some(raw_body) = &raw_body {
+                            raw_message.append(
+                                raw_body
+                                    .get(metadata.blob_body_offset.to_native() as usize..)
+                                    .unwrap_or_default(),
+                            );
+                        } else {
+                            trc::event!(
+                                Store(trc::StoreEvent::NotFound),
+                                AccountId = account_id,
+                                DocumentId = id,
+                                Collection = Collection::Email,
+                                BlobId = metadata.blob_hash.0.as_slice(),
+                                Details = "Blob not found.",
+                                CausedBy = trc::location!(),
                             );
 
-                            if contents != SliceRange::None {
-                                items.push(DataItem::Rfc822Header { contents });
-                            }
-                        }
-                        Attribute::Rfc822Text => {
-                            items.push(DataItem::Rfc822Text {
-                                contents: raw_message.get_full_range(),
-                            });
-                        }
-                        Attribute::Body => {
-                            items.push(DataItem::Body {
-                                part: metadata.body_structure(&decoded, false),
-                            });
-                        }
-                        Attribute::BodyStructure => {
-                            items.push(DataItem::BodyStructure {
-                                part: metadata.body_structure(&decoded, true),
-                            });
-                        }
-                        Attribute::BodySection {
-                            sections, partial, ..
-                        } => {
-                            if let Some(contents) =
-                                metadata.body_section(&decoded, sections, *partial)
-                            {
-                                items.push(DataItem::BodySection {
-                                    sections: sections.to_vec(),
-                                    origin_octet: partial.map(|(start, _)| start),
-                                    contents,
-                                });
-                            }
-                        }
-
-                        Attribute::Binary {
-                            sections, partial, ..
-                        } => match metadata.binary(&decoded, sections, *partial) {
-                            Ok(Some(contents)) => {
-                                items.push(DataItem::Binary {
-                                    sections: sections.to_vec(),
-                                    offset: partial.map(|(start, _)| start),
-                                    contents,
-                                });
-                            }
-                            Err(_) => {
-                                self.write_error(
-                                    trc::ImapEvent::Error
-                                        .into_err()
-                                        .details(format!(
-                                            "Failed to decode part {} of message {}.",
-                                            sections
-                                                .iter()
-                                                .map(|s| s.to_string())
-                                                .collect::<Vec<_>>()
-                                                .join("."),
-                                            if is_uid { uid } else { seqnum }
-                                        ))
-                                        .code(ResponseCode::UnknownCte),
-                                )
-                                .await?;
-                                continue;
-                            }
-                            _ => (),
-                        },
-                        Attribute::BinarySize { sections } => {
-                            if let Some(size) = metadata.binary_size(&decoded, sections) {
-                                items.push(DataItem::BinarySize {
-                                    sections: sections.to_vec(),
-                                    size,
-                                });
-                            }
-                        }
-                        Attribute::ModSeq => {
-                            items.push(DataItem::ModSeq {
-                                modseq: data.change_id + 1,
-                            });
-                        }
-                        Attribute::ObjectId => {
-                            items.push(DataItem::ObjectId(ObjectId {
-                                email_id: Some(Id::from_parts(data.thread_id, id)),
-                                thread_id: Some(Id::from(data.thread_id)),
-                                ..Default::default()
-                            }));
+                            continue;
                         }
                     }
 
-                    answer_size += items[items_before..]
-                        .iter()
-                        .map(DataItem::contents_len)
-                        .sum::<usize>();
-                    if answer_size > answer_limit {
-                        return Err(trc::ImapEvent::Error
+                    let message = &metadata.contents[0];
+                    let decoded =
+                        metadata.decode_contents(raw_message.clone(), needs_decoded_parts);
+
+                    // Build response
+                    let mut items = Vec::with_capacity(arguments.attributes.len());
+                    let set_seen_flag =
+                        set_seen_flags && !message_cache.has_keyword(data, &Keyword::Seen);
+                    // inbuxa: the answer for one message is built whole before it
+                    // is written, so it holds at most four copies of the message
+                    let answer_limit = (data.size as usize).saturating_mul(4) + 64 * 1024;
+                    let mut answer_size = 0usize;
+
+                    for attribute in &arguments.attributes {
+                        let items_before = items.len();
+                        match attribute {
+                            Attribute::Envelope => {
+                                items.push(DataItem::Envelope {
+                                    envelope: message.envelope(),
+                                });
+                            }
+                            Attribute::Flags => {
+                                let mut flags = message_cache
+                                    .expand_keywords(data)
+                                    .map(Flag::from)
+                                    .collect::<Vec<_>>();
+                                if set_seen_flag {
+                                    flags.push(Flag::Seen);
+                                }
+                                items.push(DataItem::Flags { flags });
+                            }
+                            Attribute::InternalDate => {
+                                items.push(DataItem::InternalDate {
+                                    date: (metadata.rcvd_attach.to_native() & MESSAGE_RECEIVED_MASK)
+                                        as i64,
+                                });
+                            }
+                            Attribute::Preview { .. } => {
+                                items.push(DataItem::Preview {
+                                    contents: if !metadata.preview.is_empty() {
+                                        Some(metadata.preview.as_bytes().into())
+                                    } else {
+                                        None
+                                    },
+                                });
+                            }
+                            Attribute::Rfc822Size => {
+                                items.push(DataItem::Rfc822Size {
+                                    size: data.size as usize,
+                                });
+                            }
+                            Attribute::Uid => {
+                                items.push(DataItem::Uid { uid });
+                            }
+                            Attribute::Rfc822 => {
+                                items.push(DataItem::Rfc822 {
+                                    contents: raw_message.get_full_range(),
+                                });
+                            }
+                            Attribute::Rfc822Header => {
+                                let contents = raw_message.get_slice_range(
+                                    0..u32::from(metadata.root_part().offset_body) as usize,
+                                );
+
+                                if contents != SliceRange::None {
+                                    items.push(DataItem::Rfc822Header { contents });
+                                }
+                            }
+                            Attribute::Rfc822Text => {
+                                items.push(DataItem::Rfc822Text {
+                                    contents: raw_message.get_full_range(),
+                                });
+                            }
+                            Attribute::Body => {
+                                items.push(DataItem::Body {
+                                    part: metadata.body_structure(&decoded, false),
+                                });
+                            }
+                            Attribute::BodyStructure => {
+                                items.push(DataItem::BodyStructure {
+                                    part: metadata.body_structure(&decoded, true),
+                                });
+                            }
+                            Attribute::BodySection {
+                                sections, partial, ..
+                            } => {
+                                if let Some(contents) =
+                                    metadata.body_section(&decoded, sections, *partial)
+                                {
+                                    items.push(DataItem::BodySection {
+                                        sections: sections.to_vec(),
+                                        origin_octet: partial.map(|(start, _)| start),
+                                        contents,
+                                    });
+                                }
+                            }
+
+                            Attribute::Binary {
+                                sections, partial, ..
+                            } => match metadata.binary(&decoded, sections, *partial) {
+                                Ok(Some(contents)) => {
+                                    items.push(DataItem::Binary {
+                                        sections: sections.to_vec(),
+                                        offset: partial.map(|(start, _)| start),
+                                        contents,
+                                    });
+                                }
+                                Err(_) => {
+                                    if !replies.is_empty() {
+                                        self.write_bytes(std::mem::take(&mut replies)).await?;
+                                    }
+                                    self.write_error(
+                                        trc::ImapEvent::Error
+                                            .into_err()
+                                            .details(format!(
+                                                "Failed to decode part {} of message {}.",
+                                                sections
+                                                    .iter()
+                                                    .map(|s| s.to_string())
+                                                    .collect::<Vec<_>>()
+                                                    .join("."),
+                                                if is_uid { uid } else { seqnum }
+                                            ))
+                                            .code(ResponseCode::UnknownCte),
+                                    )
+                                    .await?;
+                                    continue;
+                                }
+                                _ => (),
+                            },
+                            Attribute::BinarySize { sections } => {
+                                if let Some(size) = metadata.binary_size(&decoded, sections) {
+                                    items.push(DataItem::BinarySize {
+                                        sections: sections.to_vec(),
+                                        size,
+                                    });
+                                }
+                            }
+                            Attribute::ModSeq => {
+                                items.push(DataItem::ModSeq {
+                                    modseq: data.change_id + 1,
+                                });
+                            }
+                            Attribute::ObjectId => {
+                                items.push(DataItem::ObjectId(ObjectId {
+                                    email_id: Some(Id::from_parts(data.thread_id, id)),
+                                    thread_id: Some(Id::from(data.thread_id)),
+                                    ..Default::default()
+                                }));
+                            }
+                        }
+
+                        answer_size += items[items_before..]
+                            .iter()
+                            .map(DataItem::contents_len)
+                            .sum::<usize>();
+                        if answer_size > answer_limit {
+                            return Err(trc::ImapEvent::Error
                             .into_err()
                             .details(format!(
                                 "The answer for message {} would hold more than four copies of it.",
@@ -659,51 +679,59 @@ impl<T: SessionStream> SessionData<T> {
                             ))
                             .code(ResponseCode::Limit)
                             .id(arguments.tag.clone()));
+                        }
+                    }
+
+                    // Add flags to the response if the message was unseen
+                    if set_seen_flag && !arguments.attributes.contains(&Attribute::Flags) {
+                        let mut flags = message_cache
+                            .expand_keywords(data)
+                            .map(Flag::from)
+                            .collect::<Vec<_>>();
+                        flags.push(Flag::Seen);
+                        items.push(DataItem::Flags { flags });
+                    }
+
+                    // Serialize fetch item
+                    FetchItem {
+                        id: if is_uidonly { uid } else { seqnum },
+                        is_uidonly,
+                        items,
+                    }
+                    .serialize(&mut replies, is_utf8);
+                    if replies.len() >= REPLIES_WRITE_SIZE {
+                        self.write_bytes(std::mem::take(&mut replies)).await?;
+                    }
+
+                    // Add to set flags
+                    if set_seen_flag && let Some(data_) = seen_archive {
+                        let data = data_
+                            .to_unarchived::<MessageData>()
+                            .imap_ctx(&arguments.tag, trc::location!())?;
+                        let mut new_data = data.inner.to_builder();
+                        new_data.keywords.push(Keyword::Seen);
+
+                        batch
+                            .with_account_id(account_id)
+                            .with_collection(Collection::Email)
+                            .with_document(id)
+                            .custom(
+                                ObjectIndexBuilder::new()
+                                    .with_current(data)
+                                    .with_changes(new_data.seal()),
+                            )
+                            .imap_ctx(&arguments.tag, trc::location!())?
+                            .commit_point();
                     }
                 }
-
-                // Add flags to the response if the message was unseen
-                if set_seen_flag && !arguments.attributes.contains(&Attribute::Flags) {
-                    let mut flags = message_cache
-                        .expand_keywords(data)
-                        .map(Flag::from)
-                        .collect::<Vec<_>>();
-                    flags.push(Flag::Seen);
-                    items.push(DataItem::Flags { flags });
-                }
-
-                // Serialize fetch item
-                let mut buf = Vec::with_capacity(128);
-                FetchItem {
-                    id: if is_uidonly { uid } else { seqnum },
-                    is_uidonly,
-                    items,
-                }
-                .serialize(&mut buf, is_utf8);
-                self.write_bytes(buf).await?;
-
-                // Add to set flags
-                if set_seen_flag && let Some(data_) = seen_archive {
-                    let data = data_
-                        .to_unarchived::<MessageData>()
-                        .imap_ctx(&arguments.tag, trc::location!())?;
-                    let mut new_data = data.inner.to_builder();
-                    new_data.keywords.push(Keyword::Seen);
-
-                    batch
-                        .with_account_id(account_id)
-                        .with_collection(Collection::Email)
-                        .with_document(id)
-                        .custom(
-                            ObjectIndexBuilder::new()
-                                .with_current(data)
-                                .with_changes(new_data.seal()),
-                        )
-                        .imap_ctx(&arguments.tag, trc::location!())?
-                        .commit_point();
-                }
             }
+            trc::Result::Ok(())
         }
+        .await;
+        if !replies.is_empty() {
+            self.write_bytes(replies).await?;
+        }
+        result?;
 
         // Set Seen ids
         if !batch.is_empty() {
@@ -759,6 +787,9 @@ impl<T: SessionStream> SessionData<T> {
         })
     }
 }
+
+// inbuxa: how much of a FETCH answer is gathered before it is written
+const REPLIES_WRITE_SIZE: usize = 64 * 1024;
 
 #[allow(clippy::result_unit_err)]
 pub trait AsImapDataItem {
@@ -914,7 +945,7 @@ impl AsImapDataItemPart for ArchivedMessageMetadataContents {
                         fields,
                         body_size_lines: body
                             .as_ref()
-                            .map(|b| b.iter().filter(|&&ch| ch == b'\n').count())
+                            .map(|b| memchr::memchr_iter(b'\n', b).count())
                             .unwrap_or(0),
                         body_md5,
                         extension,

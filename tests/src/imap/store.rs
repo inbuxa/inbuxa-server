@@ -10,7 +10,7 @@ use super::{AssertResult, ImapConnection, Type};
 use crate::utils::server::TestServer;
 use imap_proto::ResponseType;
 
-pub async fn test(imap: &mut ImapConnection, _imap_check: &mut ImapConnection, test: &TestServer) {
+pub async fn test(imap: &mut ImapConnection, imap_check: &mut ImapConnection, test: &TestServer) {
     println!("Running STORE tests...");
 
     // Select INBOX
@@ -92,4 +92,40 @@ pub async fn test(imap: &mut ImapConnection, _imap_check: &mut ImapConnection, t
             .assert_count("99 EXPUNGE", 0)
             .assert_count("custom", if op == "+" { 1 } else { 0 });
     }
+
+    // inbuxa: an empty list of flags is valid and changes nothing
+    for op in ["+FLAGS", "-FLAGS.SILENT"] {
+        imap.send(&format!("UID STORE 1 {op} ()")).await;
+        imap.assert_read(Type::Tagged, ResponseType::Ok)
+            .await
+            .assert_count("FETCH", 0);
+    }
+
+    // inbuxa: two sessions change the same messages at the same time, and
+    // neither loses its change or is told to try again
+    imap_check.send("SELECT INBOX").await;
+    imap_check.assert_read(Type::Tagged, ResponseType::Ok).await;
+    for round in 0..40 {
+        let op = if round % 2 == 0 { "+" } else { "-" };
+        imap.send(&format!("UID STORE 1:10 {op}FLAGS (first)"))
+            .await;
+        imap_check
+            .send(&format!("UID STORE 1:10 {op}FLAGS (second)"))
+            .await;
+        let expected = if round % 2 == 0 { 10 } else { 0 };
+        imap.assert_read(Type::Tagged, ResponseType::Ok)
+            .await
+            .assert_count("first", expected);
+        imap_check
+            .assert_read(Type::Tagged, ResponseType::Ok)
+            .await
+            .assert_count("second", expected);
+        imap.send("UID FETCH 1:10 (FLAGS)").await;
+        imap.assert_read(Type::Tagged, ResponseType::Ok)
+            .await
+            .assert_count("first", expected)
+            .assert_count("second", expected);
+    }
+    imap_check.send("UNSELECT").await;
+    imap_check.assert_read(Type::Tagged, ResponseType::Ok).await;
 }

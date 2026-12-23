@@ -152,6 +152,10 @@ impl<T: SessionStream> Session<T> {
                 }
                 if qresync.uid_validity == mailbox_state.uid_validity as u32 {
                     // Send flags for changed messages
+                    let synchronized = data
+                        .synchronize_and_get_messages(&mailbox)
+                        .await
+                        .imap_ctx(&arguments.tag, trc::location!())?;
                     data.fetch(
                         fetch::Arguments {
                             tag: "".into(),
@@ -167,6 +171,7 @@ impl<T: SessionStream> Session<T> {
                             include_vanished: true,
                         },
                         mailbox.clone(),
+                        synchronized,
                         true,
                         true,
                         self.is_uidonly,
