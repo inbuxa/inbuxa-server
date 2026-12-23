@@ -23,6 +23,8 @@ pub mod replica_mysql; // inbuxa: read replicas on MySQL
 pub mod scaleout; // inbuxa: scale-out storage
 #[cfg(feature = "postgres")]
 pub mod search_gin; // inbuxa: GIN indexes without a pending list
+#[cfg(feature = "postgres")]
+pub mod search_languages; // inbuxa: search finds words in documents of any language
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 pub mod sql_timeout;
 pub mod task_locks; // inbuxa: task locks across nodes
