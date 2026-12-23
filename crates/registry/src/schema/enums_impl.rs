@@ -3009,6 +3009,7 @@ impl EnumImpl for DnsServerBootstrapType {
             b"WebSupport" => DnsServerBootstrapType::WebSupport,
             b"YandexCloud" => DnsServerBootstrapType::YandexCloud,
             b"PowerDns" => DnsServerBootstrapType::PowerDns,
+            b"NetcupRest" => DnsServerBootstrapType::NetcupRest,
         }
         .copied()
     }
@@ -3087,6 +3088,7 @@ impl EnumImpl for DnsServerBootstrapType {
             DnsServerBootstrapType::WebSupport => "WebSupport",
             DnsServerBootstrapType::YandexCloud => "YandexCloud",
             DnsServerBootstrapType::PowerDns => "PowerDns",
+            DnsServerBootstrapType::NetcupRest => "NetcupRest",
         }
     }
 
@@ -3168,11 +3170,12 @@ impl EnumImpl for DnsServerBootstrapType {
             69 => Some(DnsServerBootstrapType::WebSupport),
             70 => Some(DnsServerBootstrapType::YandexCloud),
             71 => Some(DnsServerBootstrapType::PowerDns),
+            72 => Some(DnsServerBootstrapType::NetcupRest),
             _ => None,
         }
     }
 
-    const COUNT: usize = 72;
+    const COUNT: usize = 73;
 }
 
 impl serde::Serialize for DnsServerBootstrapType {
@@ -3270,6 +3273,7 @@ impl EnumImpl for DnsServerType {
             b"WebSupport" => DnsServerType::WebSupport,
             b"YandexCloud" => DnsServerType::YandexCloud,
             b"PowerDns" => DnsServerType::PowerDns,
+            b"NetcupRest" => DnsServerType::NetcupRest,
         }
         .copied()
     }
@@ -3347,6 +3351,7 @@ impl EnumImpl for DnsServerType {
             DnsServerType::WebSupport => "WebSupport",
             DnsServerType::YandexCloud => "YandexCloud",
             DnsServerType::PowerDns => "PowerDns",
+            DnsServerType::NetcupRest => "NetcupRest",
         }
     }
 
@@ -3427,11 +3432,12 @@ impl EnumImpl for DnsServerType {
             68 => Some(DnsServerType::WebSupport),
             69 => Some(DnsServerType::YandexCloud),
             70 => Some(DnsServerType::PowerDns),
+            71 => Some(DnsServerType::NetcupRest),
             _ => None,
         }
     }
 
-    const COUNT: usize = 71;
+    const COUNT: usize = 72;
 }
 
 impl serde::Serialize for DnsServerType {

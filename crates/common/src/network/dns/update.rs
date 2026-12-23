@@ -1149,6 +1149,21 @@ impl DnsUpdater {
                 )
                 .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
             }),
+            // inbuxa: netcup's REST API, for domains on its CloudDNS. The older
+            // API above still serves the domains that aren't
+            DnsServer::NetcupRest(server) => Ok(DnsUpdater {
+                polling_interval: server.polling_interval.into_inner(),
+                propagation_timeout: server.propagation_timeout.into_inner(),
+                propagation_delay: server.propagation_delay.map(|d| d.into_inner()),
+                ttl: server.ttl.into_inner(),
+                core,
+                secrets: Box::default(),
+                updater: dns_update::DnsUpdater::new_netcup_rest(
+                    server.secret.secret().await?.kept(secrets),
+                    server.timeout.into_inner().into(),
+                )
+                .map_err(|err| format!("Failed to build DNS updater: {}", err))?,
+            }),
             DnsServer::Netlify(server) => Ok(DnsUpdater {
                 polling_interval: server.polling_interval.into_inner(),
                 propagation_timeout: server.propagation_timeout.into_inner(),

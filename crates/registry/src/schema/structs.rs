@@ -1465,6 +1465,8 @@ pub enum DnsServer {
     WebSupport(DnsServerWebSupport),
     YandexCloud(DnsServerYandexCloud),
     PowerDns(DnsServerPowerDns),
+    // inbuxa: netcup's REST API, for domains on its CloudDNS
+    NetcupRest(DnsServerCloud),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1681,6 +1683,8 @@ pub enum DnsServerBootstrap {
     WebSupport(DnsServerWebSupport),
     YandexCloud(DnsServerYandexCloud),
     PowerDns(DnsServerPowerDns),
+    // inbuxa: netcup's REST API, for domains on its CloudDNS
+    NetcupRest(DnsServerCloud),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

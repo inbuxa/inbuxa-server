@@ -230,7 +230,8 @@ mod tests {
     #[tokio::test]
     async fn tenant_secrets_stay_out_of_server_files() {
         use registry::schema::structs::{
-            DnsServerCpanel, SecretKey, SecretKeyEnvironmentVariable, SecretKeyFile, SecretKeyValue,
+            DnsServerCloud, DnsServerCpanel, SecretKey, SecretKeyEnvironmentVariable,
+            SecretKeyFile, SecretKeyValue,
         };
         use types::id::Id;
 
@@ -261,6 +262,13 @@ mod tests {
                 .unwrap_err();
             assert!(err.contains("from the server"), "{err}");
         }
+        let netcup = DnsServer::NetcupRest(DnsServerCloud {
+            secret: file(),
+            member_tenant_id: tenant,
+            ..Default::default()
+        });
+        let err = check_tenant_dns_server(&netcup).await.unwrap_err();
+        assert!(err.contains("from the server"), "{err}");
         let value = SecretKey::Value(SecretKeyValue {
             secret: "token".to_string(),
         });
