@@ -63,7 +63,9 @@ pub async fn live_role_tests() {
     let seed = TestServerBuilder::new("live_roles_seed").await;
     let busy_id = seed.insert_object(role(BUSY_ROLE, WITH)).await;
     let idle_id = seed.insert_object(role(IDLE_ROLE, WITHOUT)).await;
-    let seed = seed.disable_services().build().await;
+    // It has no role of its own, so its queue would deliver what the nodes
+    // below are meant to leave alone
+    let seed = seed.disable_services().capture_queue().build().await;
     let registry = seed.server.clone();
 
     // 1. The rehearsal case: a node started with outboundMta has it taken
