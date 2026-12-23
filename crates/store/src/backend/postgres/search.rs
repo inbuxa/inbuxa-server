@@ -21,7 +21,7 @@ use crate::{
     write::SearchIndex,
 };
 use nlp::{language::Language, tokenizers::space::SpaceTokenizer};
-use std::fmt::Write;
+use std::{borrow::Cow, fmt::Write};
 use tokio_postgres::{
     IsolationLevel,
     types::{FromSql, ToSql, Type, WrongType},
@@ -54,18 +54,28 @@ impl PostgresStore {
                 // words before it reaches the text parser, see keyword_terms();
                 // language text gets the words inside its URLs, host names and
                 // file names added, see url_terms().
-                let keywords = primary_keys
+                let texts = primary_keys
                     .iter()
                     .chain(all_fields)
                     .map(|field| match fields.get(field) {
-                        Some(SearchValue::Text {
-                            value,
-                            language: Language::None,
-                        }) if field.is_text() => Some(keyword_terms(value)),
-                        Some(SearchValue::Text { value, .. }) if field.is_text() => {
-                            url_terms(value)
+                        Some(SearchValue::Text { value, language }) if field.is_text() => {
+                            let text = if matches!(language, Language::None) {
+                                Cow::Owned(keyword_terms(value))
+                            } else {
+                                url_terms(value).map_or(Cow::Borrowed(value.as_str()), Cow::Owned)
+                            };
+                            Some((self.ts_config(language), text))
                         }
                         _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                let vectors = texts
+                    .iter()
+                    .map(|text| {
+                        text.as_ref().map(|(config, text)| {
+                            let text = truncate_text(text, MAX_TEXT_LEN);
+                            (*config, text, exact_text(config, text))
+                        })
                     })
                     .collect::<Vec<_>>();
                 let mut values = Vec::with_capacity(fields.len() + 2);
@@ -92,16 +102,23 @@ impl PostgresStore {
 
                     if let Some(value) = fields.get(field) {
                         let value_ref = format!("${}", values.len() + 1);
-                        let (text_len, language) =
-                            if let SearchValue::Text { value, language } = value {
-                                (value.len(), self.ts_config(language))
-                            } else {
-                                (0, PG_UNSTEMMED_LANG)
-                            };
+                        let text_len = if let SearchValue::Text { value, .. } = value {
+                            value.len()
+                        } else {
+                            0
+                        };
 
-                        if let Some(keywords) = &keywords[i] {
-                            let _ = write!(&mut query, "to_tsvector('{language}',{value_ref})");
-                            values.push(keywords as &(dyn ToSql + Sync));
+                        if let Some((config, text, exact)) = &vectors[i] {
+                            let _ = write!(&mut query, "to_tsvector('{config}',{value_ref})");
+                            values.push(text as &(dyn ToSql + Sync));
+                            if let Some(exact) = exact {
+                                values.push(exact as &(dyn ToSql + Sync));
+                                let _ = write!(
+                                    &mut query,
+                                    " || to_tsvector('{PG_UNSTEMMED_LANG}',${})",
+                                    values.len()
+                                );
+                            }
                             if field.sort_column().is_some() {
                                 let value_ref = format!("${}", values.len() + 1);
                                 if text_len > 255 {
@@ -112,8 +129,6 @@ impl PostgresStore {
                                 values.push(value as &(dyn ToSql + Sync));
                             }
                             continue;
-                        } else if field.is_text() {
-                            let _ = write!(&mut query, "to_tsvector('{language}',{value_ref})");
                         } else if text_len > 512 {
                             query.push_str("left(");
                             query.push_str(&value_ref);
@@ -531,6 +546,36 @@ pub(crate) fn query_url_terms(value: &str) -> Option<String> {
     changed.then_some(terms)
 }
 
+/// The most text one tsvector is made from: PostgreSQL refuses a vector over
+/// 1 MB (see https://www.postgresql.org/docs/current/textsearch-limitations.html)
+const MAX_TEXT_LEN: usize = 650_000;
+
+fn truncate_text(value: &str, max_len: usize) -> &str {
+    &value[..value.floor_char_boundary(max_len)]
+}
+
+/// inbuxa: the text to index a second time, with its words as they are
+/// written. The language is detected from the document's own text and a query
+/// can't know what that gave: a message taken for French has "belle" as "bel",
+/// so neither the English query ("bell") nor the unstemmed one ("belle") found
+/// it. With the words as written next to the stems, a document is always found
+/// by a word it contains. Every query already looks for the English and the
+/// unstemmed form, so text stored as either needs nothing more.
+///
+/// Looking for the stems of every language in the query instead would find
+/// documents without the word: "study" is "stud" in Lithuanian and "ballots"
+/// is "ball" in Catalan.
+///
+/// Text and copy together stay within MAX_TEXT_LEN: from half of it on, the
+/// copy gets shorter as the text gets longer.
+fn exact_text<'x>(config: &str, text: &'x str) -> Option<&'x str> {
+    if matches!(config, PG_UNSTEMMED_LANG | PG_FALLBACK_LANG) {
+        return None;
+    }
+    let exact = truncate_text(text, MAX_TEXT_LEN.saturating_sub(text.len()));
+    (!exact.is_empty()).then_some(exact)
+}
+
 pub(super) enum SqlParam<'x> {
     Ref(&'x (dyn ToSql + Sync)),
     Owned(String),
@@ -583,11 +628,7 @@ impl ToSql for SearchValue {
             SearchValue::Text { value, .. } => {
                 // Truncate large text fields to avoid Postgres errors (see https://www.postgresql.org/docs/current/textsearch-limitations.html)
 
-                if value.len() > 650_000 {
-                    (&value[..value.floor_char_boundary(650_000)]).to_sql(ty, out)
-                } else {
-                    value.to_sql(ty, out)
-                }
+                truncate_text(value, MAX_TEXT_LEN).to_sql(ty, out)
             }
             SearchValue::Int(v) => match *ty {
                 Type::INT4 => (*v as i32).to_sql(ty, out),
@@ -620,11 +661,7 @@ impl ToSql for SearchValue {
             SearchValue::Text { value, .. } => {
                 // Truncate large text fields to avoid Postgres errors (see https://www.postgresql.org/docs/current/textsearch-limitations.html)
 
-                if value.len() > 650_000 {
-                    (&value[..value.floor_char_boundary(650_000)]).to_sql_checked(ty, out)
-                } else {
-                    value.to_sql_checked(ty, out)
-                }
+                truncate_text(value, MAX_TEXT_LEN).to_sql_checked(ty, out)
             }
             SearchValue::Int(v) => match *ty {
                 Type::INT4 => (*v as i32).to_sql_checked(ty, out),
