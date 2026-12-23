@@ -234,6 +234,8 @@ pub async fn store_lookup_expire_all(store: &Store) {
 pub async fn store_assert_is_empty(store: &Store, blob_store: BlobStore, include_registry: bool) {
     store_blob_expire_all(store).await;
     store_lookup_expire_all(store).await;
+    // inbuxa: SL-10: the counters that keep their own expiry
+    store.purge_expired_counters(i64::MAX as u64).await.unwrap();
     for shard_idx in 0..=u8::MAX {
         store
             .purge_blobs(blob_store.clone(), shard_idx)

@@ -24,6 +24,7 @@ pub async fn test(test: &TestServer) {
     let db = test.server.store().clone();
 
     batched_reads(&db).await;
+    batched_asserts(&db).await;
 
     // Merge values 1000 times concurrently
     let mut handles = Vec::new();
@@ -385,4 +386,115 @@ async fn batched_reads(db: &store::Store) {
             .iter()
             .all(Option::is_none)
     );
+}
+
+/// inbuxa: a batch that asserts many rows, which PostgreSQL reads together
+async fn batched_asserts(db: &store::Store) {
+    use store::write::assert::AssertValue;
+
+    println!("Running batched asserts test...");
+
+    const ROWS: u32 = 300;
+    const ACCOUNT: u32 = 7;
+    let class = || ValueClass::Property(9);
+    let key = |document_id: u32| ValueKey {
+        account_id: ACCOUNT,
+        collection: Collection::Email.into(),
+        document_id,
+        class: class(),
+    };
+    let values = async || {
+        let keys = (0..ROWS).map(key).collect::<Vec<_>>();
+        db.get_values::<u64>(&keys).await.unwrap()
+    };
+    // Every row from `from` to `to`, all or none
+    let change = |rows: Vec<u32>, from: AssertValue, to: Option<u64>| {
+        let mut batch = BatchBuilder::new();
+        batch
+            .with_account_id(ACCOUNT)
+            .with_collection(Collection::Email);
+        for document_id in rows {
+            batch.with_document(document_id).assert_value(class(), from);
+            match to {
+                Some(to) => batch.set(class(), to.to_be_bytes().to_vec()),
+                None => batch.clear(class()),
+            };
+        }
+        batch
+    };
+
+    // None of them exist yet
+    db.write(change((0..ROWS).collect(), AssertValue::None, Some(1)).build_all())
+        .await
+        .unwrap();
+    assert_eq!(values().await, vec![Some(1); ROWS as usize]);
+
+    // One that isn't as expected leaves all of them alone
+    db.write(change(vec![ROWS / 2], AssertValue::U64(1), Some(5)).build_all())
+        .await
+        .unwrap();
+    for expected in [AssertValue::U64(1), AssertValue::None] {
+        let err = db
+            .write(change((0..ROWS).collect(), expected, Some(2)).build_all())
+            .await
+            .unwrap_err();
+        assert!(err.is_assertion_failure(), "{err:?}");
+    }
+    let mut expected = vec![Some(1); ROWS as usize];
+    expected[ROWS as usize / 2] = Some(5);
+    assert_eq!(values().await, expected);
+    db.write(change(vec![ROWS / 2], AssertValue::U64(5), Some(1)).build_all())
+        .await
+        .unwrap();
+
+    // What the batch itself changed counts, whether asserted before or not
+    let mut batch = BatchBuilder::new();
+    batch
+        .with_account_id(ACCOUNT)
+        .with_collection(Collection::Email)
+        .with_document(0)
+        .set(class(), 2u64.to_be_bytes().to_vec())
+        .assert_value(class(), AssertValue::U64(2))
+        .with_document(1)
+        .assert_value(class(), AssertValue::U64(1))
+        .set(class(), 2u64.to_be_bytes().to_vec())
+        .assert_value(class(), AssertValue::U64(2))
+        .clear(class())
+        .assert_value(class(), AssertValue::None)
+        .set(class(), 2u64.to_be_bytes().to_vec());
+    db.write(batch.build_all()).await.unwrap();
+    assert_eq!(values().await[..3], [Some(2), Some(2), Some(1)]);
+    db.write(change(vec![0, 1], AssertValue::U64(2), Some(1)).build_all())
+        .await
+        .unwrap();
+
+    // Writers that want the same rows in opposite orders: one wins, the
+    // others are told
+    for round in 1..=20u64 {
+        let writers = (0..8)
+            .map(|writer| {
+                let mut rows = (0..ROWS).collect::<Vec<_>>();
+                if writer % 2 == 1 {
+                    rows.reverse();
+                }
+                let mut batch = change(rows, AssertValue::U64(round), Some(round + 1));
+                let db = db.clone();
+                tokio::spawn(async move { db.write(batch.build_all()).await.map(|_| ()) })
+            })
+            .collect::<Vec<_>>();
+        let mut won = 0;
+        for writer in writers {
+            match writer.await.unwrap() {
+                Ok(()) => won += 1,
+                Err(err) => assert!(err.is_assertion_failure(), "{err:?}"),
+            }
+        }
+        assert_eq!(won, 1, "round {round}");
+        assert_eq!(values().await, vec![Some(round + 1); ROWS as usize]);
+    }
+
+    db.write(change((0..ROWS).collect(), AssertValue::Some, None).build_all())
+        .await
+        .unwrap();
+    assert_eq!(values().await, vec![None; ROWS as usize]);
 }

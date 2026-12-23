@@ -17,8 +17,8 @@ impl RocksDbStore {
     where
         U: Deserialize + 'static,
     {
-        let db = self.db.clone();
-        self.spawn_worker(move || {
+        let db = &self.db;
+        self.run(|| {
             let subspace = crate::subspace_name(key.subspace());
             let key = key.serialize(0);
             db.get_pinned_cf(&db.cf_handle(subspace).unwrap(), &key)
@@ -35,8 +35,8 @@ impl RocksDbStore {
     }
 
     pub(crate) async fn key_exists(&self, key: impl Key) -> trc::Result<bool> {
-        let db = self.db.clone();
-        self.spawn_worker(move || {
+        let db = &self.db;
+        self.run(|| {
             let subspace = crate::subspace_name(key.subspace());
             let key = key.serialize(0);
             db.get_pinned_cf(&db.cf_handle(subspace).unwrap(), &key)
@@ -51,16 +51,30 @@ impl RocksDbStore {
         params: IterateParams<T>,
         mut cb: impl for<'x> FnMut(&'x [u8], &'x [u8]) -> trc::Result<bool> + Sync + Send,
     ) -> trc::Result<()> {
-        let db = self.db.clone();
+        let db = &self.db;
 
-        self.spawn_worker(move || {
-            let cf = db.subspace_handle(params.begin.subspace());
-            let begin = params.begin.serialize(0);
+        self.run(|| {
+            let subspace = params.begin.subspace();
+            let cf = db.subspace_handle(subspace);
+            let mut begin = params.begin.serialize(0);
             let end = params.end.serialize(0);
             let mut upper_bound = Vec::with_capacity(end.len() + 1);
 
             upper_bound.extend_from_slice(&end);
             upper_bound.push(0u8);
+
+            // inbuxa: don't step over the part of a queue that is done
+            let mut floor = None;
+            if params.ascending
+                && let Some(scan_floor) = self.scan_floor(subspace)
+            {
+                let (start, guard) = scan_floor.scan(&begin);
+                begin = start;
+                floor = Some(guard);
+                if begin > end {
+                    return Ok(());
+                }
+            }
 
             let mut read_opts = ReadOptions::default();
             read_opts.set_iterate_lower_bound(begin.as_slice());
@@ -71,6 +85,14 @@ impl RocksDbStore {
                 it.seek(&begin);
             } else {
                 it.seek_for_prev(&end);
+            }
+
+            if let Some(floor) = floor {
+                match it.key() {
+                    Some(first) => floor.finish(first),
+                    None if it.status().is_ok() => floor.finish(&end),
+                    None => {}
+                }
             }
 
             while it.valid() {
@@ -104,9 +126,9 @@ impl RocksDbStore {
         key: impl Into<ValueKey<ValueClass>> + Sync + Send,
     ) -> trc::Result<i64> {
         let key = key.into();
-        let db = self.db.clone();
-        self.spawn_worker(move || {
-            let cf = self.db.subspace_handle(key.subspace());
+        let db = &self.db;
+        self.run(|| {
+            let cf = db.subspace_handle(key.subspace());
             let key = key.serialize(0);
 
             db.get_pinned_cf(&cf, &key)

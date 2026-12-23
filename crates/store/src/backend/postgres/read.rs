@@ -249,4 +249,40 @@ impl PostgresStore {
         .await;
         bounded(conn, result, limit)
     }
+
+    /// inbuxa: every counter in one round trip, in the keys' order, 0 for a
+    /// missing one. All keys must live in the same subspace.
+    pub(crate) async fn get_counters(
+        &self,
+        keys: &[ValueKey<ValueClass>],
+    ) -> trc::Result<Vec<i64>> {
+        let Some(subspace) = keys.first().map(|key| key.subspace()) else {
+            return Ok(Vec::new());
+        };
+        let conn = self.conn_pool.get().await.map_err(into_pool_error)?;
+        let limit = self.timeouts.query;
+        let result = tokio::time::timeout(limit, async {
+            let s = conn
+                .prepare_cached(&format!(
+                    "SELECT k, v FROM {} WHERE k = ANY($1)",
+                    crate::subspace_name(subspace)
+                ))
+                .await
+                .map_err(into_error)?;
+            let keys = keys.iter().map(|key| key.serialize(0)).collect::<Vec<_>>();
+            let mut found = AHashMap::with_capacity(keys.len());
+            for row in conn.query(&s, &[&keys]).await.map_err(into_error)? {
+                found.insert(
+                    row.try_get::<_, Vec<u8>>(0).map_err(into_error)?,
+                    row.try_get::<_, i64>(1).map_err(into_error)?,
+                );
+            }
+            Ok(keys
+                .iter()
+                .map(|key| found.get(key).copied().unwrap_or_default())
+                .collect())
+        })
+        .await;
+        bounded(conn, result, limit)
+    }
 }

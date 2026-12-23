@@ -14,6 +14,7 @@ pub mod ops;
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 pub mod pool_timeout; // inbuxa: SQL pools give up instead of hanging
 pub mod query;
+pub mod queue_writes; // inbuxa: messages queued at the same time
 pub mod registry;
 #[cfg(feature = "postgres")]
 pub mod replica; // inbuxa: read replicas
@@ -46,6 +47,7 @@ pub async fn store_tests() {
     registry::test(&test).await;
     import_export::test(&test).await;
     ops::test(&test).await;
+    queue_writes::test(test.server.store()).await;
     #[cfg(any(feature = "postgres", feature = "mysql"))]
     sql_timeout::test(&test).await;
 

@@ -107,6 +107,14 @@ if ! cargo test -p coordinator --features nats --locked --lib -- ${UNIT_TEST_ARG
 fi
 ran=$((ran + 1))
 
+# So is the PostgreSQL store. These need no database.
+echo "==> store (postgres)"
+# shellcheck disable=SC2086 # UNIT_TEST_ARGS is a list of flags
+if ! cargo test -p store --features postgres --locked --lib -- ${UNIT_TEST_ARGS:-} backend::postgres; then
+    failed+=("store (postgres)")
+fi
+ran=$((ran + 1))
+
 # fuzz/ and tools/sieve-playground are their own workspaces with their own
 # Cargo.lock, which nothing above reads. A manifest change in a crate they
 # use leaves their lockfile stale; `cargo update -w` there fixes it.

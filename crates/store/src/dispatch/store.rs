@@ -257,6 +257,45 @@ impl Store {
         .caused_by(trc::location!())
     }
 
+    /// inbuxa: reads a set of counters of one kind in one round trip where the
+    /// backend can (PostgreSQL), one `get_counter` each elsewhere. They come
+    /// back in the keys' order, 0 for a missing one.
+    pub async fn get_counters(&self, keys: &[ValueKey<ValueClass>]) -> trc::Result<Vec<i64>> {
+        debug_assert!(
+            keys.windows(2)
+                .all(|keys| crate::Key::subspace(&keys[0]) == crate::Key::subspace(&keys[1]))
+        );
+        #[cfg(feature = "postgres")]
+        match (self, keys.first()) {
+            (Self::PostgreSQL(store), _) => {
+                return store.get_counters(keys).await.caused_by(trc::location!());
+            }
+            // As `get_counter` does for one (ST-6, ST-12)
+            (Self::Replicated(store), Some(key)) => {
+                if let Self::PostgreSQL(primary) = &store.primary {
+                    if let Some(index) = store.read_target(crate::Key::subspace(key)).await
+                        && let Self::PostgreSQL(replica) = &store.replicas[index].store
+                    {
+                        match replica.get_counters(keys).await {
+                            Ok(values) => {
+                                store.served(index);
+                                return Ok(values);
+                            }
+                            Err(err) => store.failed(index, err),
+                        }
+                    }
+                    return primary.get_counters(keys).await.caused_by(trc::location!());
+                }
+            }
+            _ => (),
+        }
+        let mut values = Vec::with_capacity(keys.len());
+        for key in keys {
+            values.push(self.get_counter(key.clone()).await?);
+        }
+        Ok(values)
+    }
+
     #[allow(unreachable_patterns)]
     #[allow(unused_variables)]
     pub async fn sql_query<T: QueryResult + std::fmt::Debug>(

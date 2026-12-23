@@ -124,6 +124,7 @@ impl PostgresStore {
                     conn_pool: pool,
                     ts_configs: ts_configs.clone(),
                     timeouts: Default::default(),
+                    shared_writes: Default::default(),
                 })),
                 replica.host,
                 replica.port as u16,
@@ -135,6 +136,7 @@ impl PostgresStore {
             conn_pool: primary_pool,
             ts_configs,
             timeouts: Default::default(),
+            shared_writes: Default::default(),
         }));
 
         // ST-1: no replicas, no change
