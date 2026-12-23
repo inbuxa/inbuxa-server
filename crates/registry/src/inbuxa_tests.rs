@@ -9,12 +9,13 @@
 use crate::{
     pickle::{Pickle, PickledStream},
     schema::{
-        enums::{LogFormat, MtaRouteType, OidcOpaqueTokens},
+        enums::{DnsServerBootstrapType, DnsServerType, LogFormat, MtaRouteType, OidcOpaqueTokens},
         prelude::{ObjectImpl, ObjectInner, ObjectType},
         structs::{
-            Authentication, Bootstrap, Directory, DirectoryBootstrap, Domain, Enterprise, MtaRoute,
-            MtaRouteCommon, MtaRouteInbuxaRelay, OidcDirectory, SpamSettings, Tenant, Tracer,
-            TracerLog,
+            Authentication, Bootstrap, Directory, DirectoryBootstrap, DnsServer,
+            DnsServerBootstrap, DnsServerCloud, DnsServerNetcup, Domain, Enterprise, MtaRoute,
+            MtaRouteCommon, MtaRouteInbuxaRelay, OidcDirectory, SecretKey, SecretKeyValue,
+            SpamSettings, Tenant, Tracer, TracerLog,
         },
     },
     types::{EnumImpl, map::Map},
@@ -168,6 +169,83 @@ fn inbuxa_relay_routes_are_stored_after_the_others() {
         Some(MtaRouteType::InbuxaRelay)
     );
     assert_eq!(MtaRouteType::from_id(3), Some(MtaRouteType::InbuxaRelay));
+}
+
+// netcup's REST API is a provider type of its own, stored after the ones there
+// were: a netcup provider saved before stays on the older API, with its bytes
+// unchanged
+#[test]
+fn netcup_rest_dns_servers_are_stored_after_the_others() {
+    let secret = |secret: &str| {
+        SecretKey::Value(SecretKeyValue {
+            secret: secret.to_string(),
+        })
+    };
+    let older = DnsServerNetcup {
+        customer_number: "12345".to_string(),
+        api_key: "key".to_string(),
+        password: secret("password"),
+        description: "netcup".to_string(),
+        ..Default::default()
+    };
+    let rest = DnsServerCloud {
+        secret: secret("token"),
+        description: "netcup CloudDNS".to_string(),
+        ..Default::default()
+    };
+
+    let stored = |id: u16, inner: &dyn Fn(&mut Vec<u8>)| {
+        let mut bytes = vec![DnsServer::VERSION];
+        id.pickle(&mut bytes);
+        inner(&mut bytes);
+        bytes
+    };
+    for (server, bytes) in [
+        (
+            DnsServer::Netcup(older.clone()),
+            stored(54, &|out| older.pickle(out)),
+        ),
+        (
+            DnsServer::NetcupRest(rest.clone()),
+            stored(71, &|out| rest.pickle(out)),
+        ),
+    ] {
+        assert_eq!(server.to_pickled_vec(), bytes);
+        assert_eq!(
+            read(ObjectType::DnsServer, &bytes),
+            ObjectInner::DnsServer(server)
+        );
+    }
+
+    // The setup wizard's own list, which has one entry more
+    for server in [
+        DnsServerBootstrap::Netcup(older.clone()),
+        DnsServerBootstrap::NetcupRest(rest.clone()),
+    ] {
+        let bootstrap = Bootstrap {
+            dns_server: server,
+            ..Default::default()
+        };
+        assert_eq!(
+            read(ObjectType::Bootstrap, &bootstrap.to_pickled_vec()),
+            ObjectInner::Bootstrap(bootstrap)
+        );
+    }
+
+    assert_eq!(DnsServerType::from_id(54), Some(DnsServerType::Netcup));
+    assert_eq!(DnsServerType::from_id(71), Some(DnsServerType::NetcupRest));
+    assert_eq!(
+        DnsServerType::parse("NetcupRest"),
+        Some(DnsServerType::NetcupRest)
+    );
+    assert_eq!(
+        DnsServerBootstrapType::from_id(72),
+        Some(DnsServerBootstrapType::NetcupRest)
+    );
+    assert_eq!(
+        DnsServerBootstrapType::parse("NetcupRest"),
+        Some(DnsServerBootstrapType::NetcupRest)
+    );
 }
 
 /// An object as it was stored at `version`, before its last field: today's

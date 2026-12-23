@@ -2196,15 +2196,16 @@ dependencies = [
 
 [[package]]
 name = "dns-update"
-version = "0.6.0"
+version = "0.6.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bee8173806ecce181535651e457cac50ced7920d48e2da3920ded2c44bf1246"
+checksum = "c352a059b4ee57406760839f4cf78672e006ed1771d8ee3aece3e6eae88ea73e"
 dependencies = [
  "aws-lc-rs",
  "encodify",
  "hex",
  "hickory-net",
  "hickory-proto",
+ "idna",
  "jiff",
  "quick-xml 0.42.0",
  "reqwest 0.13.5",

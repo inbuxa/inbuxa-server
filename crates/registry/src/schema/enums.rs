@@ -616,6 +616,8 @@ pub enum DnsServerBootstrapType {
     WebSupport = 69,
     YandexCloud = 70,
     PowerDns = 71,
+    // inbuxa: netcup's REST API, for domains on its CloudDNS
+    NetcupRest = 72,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -693,6 +695,8 @@ pub enum DnsServerType {
     WebSupport = 68,
     YandexCloud = 69,
     PowerDns = 70,
+    // inbuxa: netcup's REST API, for domains on its CloudDNS
+    NetcupRest = 71,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

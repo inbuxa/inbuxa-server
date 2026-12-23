@@ -10520,6 +10520,7 @@ impl ObjectImpl for DnsServer {
             DnsServer::WebSupport(inner) => inner.validate(errors),
             DnsServer::YandexCloud(inner) => inner.validate(errors),
             DnsServer::PowerDns(inner) => inner.validate(errors),
+            DnsServer::NetcupRest(inner) => inner.validate(errors),
         }
     }
 
@@ -10734,6 +10735,9 @@ impl ObjectImpl for DnsServer {
                 object.index(i);
             }
             DnsServer::PowerDns(object) => {
+                object.index(i);
+            }
+            DnsServer::NetcupRest(object) => {
                 object.index(i);
             }
         }
@@ -11032,6 +11036,10 @@ impl Pickle for DnsServer {
                 70u16.pickle(out);
                 inner.pickle(out);
             }
+            DnsServer::NetcupRest(inner) => {
+                71u16.pickle(out);
+                inner.pickle(out);
+            }
         }
     }
 
@@ -11108,6 +11116,7 @@ impl Pickle for DnsServer {
             68 => Pickle::unpickle(stream).map(DnsServer::WebSupport),
             69 => Pickle::unpickle(stream).map(DnsServer::YandexCloud),
             70 => Pickle::unpickle(stream).map(DnsServer::PowerDns),
+            71 => Pickle::unpickle(stream).map(DnsServer::NetcupRest),
             _ => None,
         }
     }
@@ -11611,6 +11620,13 @@ impl IntoValue for DnsServer {
                     .insert_unchecked(Property::Type, JmapValue::Str("PowerDns".into()));
                 obj
             }
+            DnsServer::NetcupRest(obj) => {
+                let mut obj = obj.into_value();
+                obj.as_object_mut()
+                    .unwrap()
+                    .insert_unchecked(Property::Type, JmapValue::Str("NetcupRest".into()));
+                obj
+            }
         }
     }
 }
@@ -11696,6 +11712,7 @@ impl RegistryJsonPatch for DnsServer {
                 DnsServerType::WebSupport => *self = DnsServer::WebSupport(Default::default()),
                 DnsServerType::YandexCloud => *self = DnsServer::YandexCloud(Default::default()),
                 DnsServerType::PowerDns => *self = DnsServer::PowerDns(Default::default()),
+                DnsServerType::NetcupRest => *self = DnsServer::NetcupRest(Default::default()),
             }
         }
         match self {
@@ -11770,6 +11787,7 @@ impl RegistryJsonPatch for DnsServer {
             DnsServer::WebSupport(inner) => inner.patch(pointer, value),
             DnsServer::YandexCloud(inner) => inner.patch(pointer, value),
             DnsServer::PowerDns(inner) => inner.patch(pointer, value),
+            DnsServer::NetcupRest(inner) => inner.patch(pointer, value),
         }
     }
 }
@@ -11848,6 +11866,7 @@ impl DnsServer {
             DnsServer::WebSupport(_) => DnsServerType::WebSupport,
             DnsServer::YandexCloud(_) => DnsServerType::YandexCloud,
             DnsServer::PowerDns(_) => DnsServerType::PowerDns,
+            DnsServer::NetcupRest(_) => DnsServerType::NetcupRest,
         }
     }
 }
@@ -12684,6 +12703,7 @@ impl DnsServerBootstrap {
             DnsServerBootstrap::WebSupport(inner) => inner.validate(errors),
             DnsServerBootstrap::YandexCloud(inner) => inner.validate(errors),
             DnsServerBootstrap::PowerDns(inner) => inner.validate(errors),
+            DnsServerBootstrap::NetcupRest(inner) => inner.validate(errors),
         }
     }
 }
@@ -12983,6 +13003,10 @@ impl Pickle for DnsServerBootstrap {
                 71u16.pickle(out);
                 inner.pickle(out);
             }
+            DnsServerBootstrap::NetcupRest(inner) => {
+                72u16.pickle(out);
+                inner.pickle(out);
+            }
         }
     }
 
@@ -13060,6 +13084,7 @@ impl Pickle for DnsServerBootstrap {
             69 => Pickle::unpickle(stream).map(DnsServerBootstrap::WebSupport),
             70 => Pickle::unpickle(stream).map(DnsServerBootstrap::YandexCloud),
             71 => Pickle::unpickle(stream).map(DnsServerBootstrap::PowerDns),
+            72 => Pickle::unpickle(stream).map(DnsServerBootstrap::NetcupRest),
             _ => None,
         }
     }
@@ -13568,6 +13593,13 @@ impl IntoValue for DnsServerBootstrap {
                     .insert_unchecked(Property::Type, JmapValue::Str("PowerDns".into()));
                 obj
             }
+            DnsServerBootstrap::NetcupRest(obj) => {
+                let mut obj = obj.into_value();
+                obj.as_object_mut()
+                    .unwrap()
+                    .insert_unchecked(Property::Type, JmapValue::Str("NetcupRest".into()));
+                obj
+            }
         }
     }
 }
@@ -13788,6 +13820,9 @@ impl RegistryJsonPatch for DnsServerBootstrap {
                 DnsServerBootstrapType::PowerDns => {
                     *self = DnsServerBootstrap::PowerDns(Default::default())
                 }
+                DnsServerBootstrapType::NetcupRest => {
+                    *self = DnsServerBootstrap::NetcupRest(Default::default())
+                }
             }
         }
         match self {
@@ -13863,6 +13898,7 @@ impl RegistryJsonPatch for DnsServerBootstrap {
             DnsServerBootstrap::WebSupport(inner) => inner.patch(pointer, value),
             DnsServerBootstrap::YandexCloud(inner) => inner.patch(pointer, value),
             DnsServerBootstrap::PowerDns(inner) => inner.patch(pointer, value),
+            DnsServerBootstrap::NetcupRest(inner) => inner.patch(pointer, value),
         }
     }
 }
@@ -13942,6 +13978,7 @@ impl DnsServerBootstrap {
             DnsServerBootstrap::WebSupport(_) => DnsServerBootstrapType::WebSupport,
             DnsServerBootstrap::YandexCloud(_) => DnsServerBootstrapType::YandexCloud,
             DnsServerBootstrap::PowerDns(_) => DnsServerBootstrapType::PowerDns,
+            DnsServerBootstrap::NetcupRest(_) => DnsServerBootstrapType::NetcupRest,
         }
     }
 }
