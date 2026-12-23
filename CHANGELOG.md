@@ -15,6 +15,40 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.71] - 2026-12-22
+
+27.1-rc.70 with faster mail delivery and IMAP, and fixes to IMAP flag
+changes and scheduled reports. Upgrading is recommended.
+
+### Changed
+- RocksDB, the default store: reads and writes no longer pass through a
+  separate pool of threads, writers to the same account take turns instead
+  of failing and trying again, and the mail and task queues are read from
+  their first live entry. Deliveries and IMAP changes are faster, and JMAP
+  uses less CPU. (#880)
+- PostgreSQL: messages queued at the same moment are saved together, and a
+  change takes fewer round trips to the database. Busy servers deliver
+  faster, and IMAP is faster. (#880)
+- IMAP: FETCH decodes only the parts of a message it was asked for. (#880)
+- RocksDB: **Thread Pool Size** (`poolWorkers`) no longer does anything. A
+  value that's set can stay. (#880)
+
+### Fixed
+- IMAP: when two sessions changed the flags of the same message at the
+  same moment, one of them was answered `NO` and its change wasn't made.
+  It's tried again now. (#880)
+- IMAP: `STORE` with an empty list to add or remove (`+FLAGS ()`) is
+  accepted, and changes nothing. It was answered `BAD`. (#880)
+- Scheduled reports, the weekly digest included, are sent when the sender's
+  domain has no DKIM key, unsigned. They failed every time, so a server
+  behind a mail gateway that does the signing, or with an internal-only
+  domain, never got one. A key that's there but can't be read still fails
+  the run. (#879)
+
+### Before you upgrade
+- 27.1-rc.70 to 27.1-rc.71 rolls like any update, with no store layout
+  step.
+
 ## [27.1-rc.70] - 2026-12-22
 
 27.1-rc.69 with fixes to IMAP mailboxes open in more than one session, the
