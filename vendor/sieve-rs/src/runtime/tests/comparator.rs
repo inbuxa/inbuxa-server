@@ -6,39 +6,88 @@
  * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
-use std::{borrow::Cow, cell::RefCell, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+    time::Duration,
+};
 
 use crate::{
     MatchAs,
     compiler::{
         Number, Value,
         grammar::{Comparator, RelationalMatch},
+        regex_limit::{
+            CompiledRegex, KEEP_COST, MAX_KEPT_COST, MAX_PATTERN_COST, MAX_SCRIPT_COST,
+            RUN_TIME_LIMIT, RegexError, build_regex, timed,
+        },
     },
     runtime::Variable,
 };
 
 use super::glob::GlobPattern;
 
-// inbuxa: the most a compiled pattern may take (each of the matcher and its
-// lazy DFA cache); the default of 10 MiB let every :regex key of a stored
-// script hold that much
-pub(crate) const REGEX_SIZE_LIMIT: usize = 1024 * 1024;
+// inbuxa: the most the patterns a run compiles may cost, those it compiles
+// again included; a run that needs more ends as one over its cpu limit
+const MAX_RUN_COST: usize = 4 * MAX_SCRIPT_COST;
 
-pub(crate) fn build_regex(expr: &str) -> Result<fancy_regex::Regex, fancy_regex::Error> {
-    fancy_regex::RegexBuilder::new(expr)
-        .delegate_size_limit(REGEX_SIZE_LIMIT)
-        .delegate_dfa_size_limit(REGEX_SIZE_LIMIT)
-        .build()
+// inbuxa: what compiling any pattern costs, however small it is
+const BUILD_COST: usize = 128;
+
+// inbuxa: the patterns a run has compiled, so that each isn't compiled once
+// for every value it's tested against: those built from variables ("${x}"),
+// and those of a stored script, which is loaded without them. The oldest go
+// when all of them cost more than MAX_KEPT_COST.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RegexCache {
+    kept: RefCell<Vec<KeptRegex>>,
+    run_cost: Cell<usize>,
+    run_time: Cell<Duration>,
+    too_large: Cell<bool>,
 }
 
-// inbuxa: patterns built from variables ("${x}") are compiled once per run, not
-// once for every value they are tested against
-const REGEX_CACHE_SIZE: usize = 32;
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct RegexCache(RefCell<Vec<(String, Option<fancy_regex::Regex>)>>);
+#[derive(Debug, Clone)]
+struct KeptRegex {
+    expr: String,
+    regex: Option<CompiledRegex>,
+    cost: usize,
+}
 
 impl RegexCache {
+    /// Whether the patterns of the run have cost as much as they may, or one
+    /// was to be tested against a text that is too large for it.
+    pub(crate) fn is_spent(&self) -> bool {
+        self.run_cost.get() > MAX_RUN_COST
+            || self.run_time.get() > RUN_TIME_LIMIT
+            || self.too_large.get()
+    }
+
+    /// Tests a pattern, unless the run may do no more of it.
+    fn matches(
+        &self,
+        regex: &CompiledRegex,
+        value: &str,
+        capture_positions: u64,
+        captured_values: &mut Vec<(usize, String)>,
+    ) -> bool {
+        if regex.is_too_large(value.len()) {
+            self.too_large.set(true);
+        }
+        if self.is_spent() {
+            return false;
+        }
+        let (result, time) =
+            timed(|| eval_regex(&regex.regex, value, capture_positions, captured_values));
+        self.run_time.set(self.run_time.get().saturating_add(time));
+        result
+    }
+
+    #[cfg(test)]
+    pub(crate) fn kept(&self) -> (usize, usize) {
+        let kept = self.kept.borrow();
+        (kept.len(), kept.iter().map(|kept| kept.cost).sum())
+    }
+
     fn eval(
         &self,
         expr: &str,
@@ -46,20 +95,44 @@ impl RegexCache {
         capture_positions: u64,
         captured_values: &mut Vec<(usize, String)>,
     ) -> bool {
-        let mut cache = self.0.borrow_mut();
-        let idx = if let Some(idx) = cache.iter().position(|(cached, _)| cached == expr) {
+        let mut kept = self.kept.borrow_mut();
+        let idx = if let Some(idx) = kept.iter().position(|kept| kept.expr == expr) {
             idx
         } else {
-            if cache.len() == REGEX_CACHE_SIZE {
-                cache.remove(0);
+            if self.is_spent() {
+                return false;
             }
-            cache.push((expr.to_string(), build_regex(expr).ok()));
-            cache.len() - 1
+            let (result, time) = timed(|| build_regex(expr));
+            self.run_time.set(self.run_time.get().saturating_add(time));
+            let (regex, cost) = match result {
+                Ok(compiled) => {
+                    let cost = compiled.cost;
+                    (Some(compiled), cost)
+                }
+                Err(RegexError::Invalid(_)) => (None, 0),
+                Err(_) => (None, MAX_PATTERN_COST),
+            };
+            self.run_cost
+                .set(self.run_cost.get().saturating_add(cost + BUILD_COST));
+            let cost = if regex.is_some() { cost } else { 0 } + KEEP_COST;
+            let mut total = kept.iter().map(|kept| kept.cost).sum::<usize>() + cost;
+            let mut drop = 0;
+            while total > MAX_KEPT_COST && drop < kept.len() {
+                total -= kept[drop].cost;
+                drop += 1;
+            }
+            kept.drain(..drop);
+            kept.push(KeptRegex {
+                expr: expr.to_string(),
+                regex,
+                cost,
+            });
+            kept.len() - 1
         };
-        cache[idx]
-            .1
+        kept[idx]
+            .regex
             .as_ref()
-            .is_some_and(|regex| eval_regex(regex, value, capture_positions, captured_values))
+            .is_some_and(|regex| self.matches(regex, value, capture_positions, captured_values))
     }
 }
 
@@ -127,20 +200,11 @@ impl Comparator {
         if let Value::Regex(regex) = pattern {
             let lazy_regex = regex.regex.0.load();
             if let Some(regex) = lazy_regex.as_ref() {
-                eval_regex(regex, value, capture_positions, captured_values)
+                cache.matches(regex, value, capture_positions, captured_values)
             } else {
-                match build_regex(&regex.expr) {
-                    Ok(fancy_regex) => {
-                        let result =
-                            eval_regex(&fancy_regex, value, capture_positions, captured_values);
-                        regex.regex.0.store(Arc::new(Some(fancy_regex)));
-                        result
-                    }
-                    Err(err) => {
-                        debug_assert!(false, "Failed to compile regex: {err:?}");
-                        false
-                    }
-                }
+                // inbuxa: not stored in the script, where it would stay for
+                // as long as the script does
+                cache.eval(&regex.expr, value, capture_positions, captured_values)
             }
         } else {
             cache.eval(

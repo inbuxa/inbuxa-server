@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
+use self::regex_limit::CompiledRegex;
 use self::{
     grammar::{AddressPart, Capability},
     lexer::tokenizer::TokenInfo,
@@ -16,6 +17,7 @@ use std::{borrow::Cow, fmt::Display, sync::Arc};
 
 pub mod grammar;
 pub mod lexer;
+pub(crate) mod regex_limit;
 
 #[derive(Debug)]
 pub struct CompileError {
@@ -127,7 +129,7 @@ pub struct Regex {
 }
 
 #[derive(Debug, Clone)]
-pub struct LazyRegex(pub Arc<ArcSwap<Option<fancy_regex::Regex>>>);
+pub struct LazyRegex(pub(crate) Arc<ArcSwap<Option<CompiledRegex>>>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(
@@ -495,10 +497,11 @@ impl Default for LazyRegex {
 }
 
 impl Regex {
-    pub fn new(expr: String, regex: fancy_regex::Regex) -> Self {
+    // inbuxa: `None` leaves the pattern to be compiled when a script runs
+    pub(crate) fn new(expr: String, regex: Option<CompiledRegex>) -> Self {
         Self {
             expr,
-            regex: LazyRegex(Arc::new(ArcSwap::new(Arc::new(Some(regex))))),
+            regex: LazyRegex(Arc::new(ArcSwap::new(Arc::new(regex)))),
         }
     }
 }

@@ -20,15 +20,26 @@ Every changed file carries the AGPL 5(a) notice in its header.
   (the server sets its own name on both of its runtimes anyway), and the
   test-only capability is `vnd.inbuxa.testsuite`.
 - `src/lib.rs`: the test-suite environment variables are `vnd.inbuxa.*`.
-- `src/runtime/tests/comparator.rs`, `src/compiler/grammar/mod.rs`: every
-  `:regex` pattern is built through `build_regex`, which holds the compiled
-  matcher and its lazy DFA to 1 MiB each (fancy-regex's default is 10 MiB),
-  and a pattern built from variables is compiled once per run (`RegexCache`,
-  32 patterns, a field of `Context` in `src/lib.rs` and
-  `src/runtime/context.rs`) instead of once for every value it is tested
-  against. Every caller of `Comparator::regex` passes the cache. The
-  `sieve_regexes_are_size_limited` and `sieve_variable_patterns_compile_once`
-  tests in `crates/common` cover both.
+- `src/compiler/regex_limit.rs` (new), `src/compiler/mod.rs`,
+  `src/compiler/grammar/mod.rs`, `src/compiler/grammar/instruction.rs`,
+  `src/compiler/lexer/string.rs`, `src/runtime/tests/comparator.rs`: what
+  `:regex` patterns may cost. Every pattern is built through `build_regex`,
+  which holds the matcher of each piece of it to 1 MiB (fancy-regex's default
+  is 10 MiB) and first works out the cost of the whole pattern from its parse
+  tree, with group calls (`\g<1>`) followed as fancy-regex expands them. A
+  pattern over `MAX_PATTERN_COST`, or a script whose patterns cost more than
+  `MAX_SCRIPT_COST` together, doesn't compile. Only the first patterns of a
+  script stay compiled in it (`MAX_KEPT_COST`); a run compiles the others,
+  those of a stored script and those built from variables, when they are
+  tested, and keeps as many (`RegexCache`, a field of `Context` in
+  `src/lib.rs` and `src/runtime/context.rs`). A run ends with
+  `CPULimitReached` when its patterns have cost too much, when compiling and
+  matching them has taken `RUN_TIME_LIMIT`, or when a text is too large for a
+  pattern (`MAX_SCAN`); a single search that backtracks ends after
+  `SEARCH_TIME_LIMIT`, for which the crate takes `../fancy-regex` by path.
+  Every caller of `Comparator::regex` passes the cache. The tests in
+  `regex_limit.rs`, and `sieve_regexes_are_size_limited` and
+  `sieve_variable_patterns_compile_once` in `crates/common`, cover it.
 - `src/runtime/context.rs`, `src/lib.rs`, `src/runtime/tests/test_header.rs`,
   `test_address.rs`, `test_body.rs`, `test_string.rs`, `test_exists.rs`,
   `src/runtime/actions/action_editheader.rs`: the bytes that tests scan count
