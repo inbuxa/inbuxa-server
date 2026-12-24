@@ -475,6 +475,7 @@ impl<'x> Context<'x> {
         self.num_instructions
             .saturating_add(self.scanned_bytes.get() / SCAN_BYTES_PER_INSTRUCTION)
             > self.runtime.cpu_limit
+            || self.regex_cache.is_spent()
     }
 
     pub(crate) fn finish_loop(&mut self) {

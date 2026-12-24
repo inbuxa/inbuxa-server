@@ -94,6 +94,8 @@ run_vendored calcard \
     --skip convert_jscalendar --skip convert_jscontact --skip remove_component_ids
 # sieve-rs: test_suite and parse_rfc read upstream's tests/, not kept
 run_vendored sieve-rs --skip tests::test_suite --skip compiler::tests::parse_rfc
+# fancy-regex: the copy sieve-rs takes by path, for its time limit
+run_vendored fancy-regex
 
 # ldap3: the filter parser's tests (the crate's other tests need a live
 # directory server)
