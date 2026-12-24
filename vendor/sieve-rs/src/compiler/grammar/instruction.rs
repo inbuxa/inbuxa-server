@@ -140,6 +140,10 @@ pub(crate) struct CompilerState<'x> {
     pub(crate) vars_local: usize,
     pub(crate) param_check: [bool; MAX_PARAMS],
     pub(crate) includes_num: usize,
+    // inbuxa: what the patterns of the script cost so far, and those that stay
+    // compiled in it (see regex_limit)
+    pub(crate) regex_cost: usize,
+    pub(crate) regex_kept_cost: usize,
 }
 
 impl Compiler {
@@ -166,6 +170,8 @@ impl Compiler {
             vars_local: 0,
             param_check: [false; MAX_PARAMS],
             includes_num: 0,
+            regex_cost: 0,
+            regex_kept_cost: 0,
         };
 
         while let Some(token_info) = state.tokens.next() {

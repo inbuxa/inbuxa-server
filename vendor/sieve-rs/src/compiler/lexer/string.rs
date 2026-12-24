@@ -750,6 +750,8 @@ mod tests {
             vars_match_max: usize::MAX,
             param_check: [false; MAX_PARAMS],
             includes_num: 0,
+            regex_cost: 0,
+            regex_kept_cost: 0,
         };
 
         for (input, expected_result) in [
