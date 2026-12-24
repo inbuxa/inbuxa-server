@@ -105,6 +105,47 @@ pub async fn test(test: &TestServer) {
         "{response:?}"
     );
 
+    // Neither does one whose patterns are too complex to compile: group calls
+    // that double at every level, or many patterns that are large together
+    let nested = (1..=24)
+        .map(|group| format!(r"(\\g<{group}>\\g<{group}>)"))
+        .collect::<String>();
+    let many = (0..5000)
+        .map(|i| format!(r#""\\w{{20}}{i}""#))
+        .collect::<Vec<_>>()
+        .join(",");
+    for patterns in [format!("\"(a){nested}\""), many] {
+        let blob_id = client
+            .upload(
+                None,
+                format!(
+                    "require \"regex\";\nif header :regex \"subject\" [{patterns}] {{ keep; }}\n"
+                )
+                .into_bytes(),
+                None,
+            )
+            .await
+            .unwrap()
+            .blob_id()
+            .to_string();
+        let response = account
+            .jmap_method_call(
+                "SieveScript/validate",
+                serde_json::json!({"accountId": account_id, "blobId": blob_id}),
+            )
+            .await;
+        let error = response.method_response().pointer("/error").cloned();
+        assert!(
+            error.as_ref().is_some_and(|error| {
+                error["type"] == "invalidSieve"
+                    && error["description"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("too complex"))
+            }),
+            "{error:?}"
+        );
+    }
+
     // Create 5 Sieve scripts, all deactivated.
     let mut script_ids = Vec::new();
     for i in 0..5 {

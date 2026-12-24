@@ -15,6 +15,54 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.73] - 2026-12-24
+
+27.1-rc.72 with limits on the regular expressions in Sieve scripts, the same
+as in 2026.12.24. Upgrading is recommended.
+
+### Fixed
+- Sieve: what the regular expressions of a script may cost is limited, in
+  memory and in time. A script whose expressions cost too much isn't saved,
+  and the error says so. A search that takes longer than a second finds
+  nothing. When the expressions of a script take more than two seconds for a
+  message, or the text is too large for one of them, the script stops there,
+  and a message it hadn't filed yet is delivered as if there was no script.
+  Scripts saved before the update are held to the same limits. (#885)
+
+### Before you upgrade
+- 27.1-rc.72 to 27.1-rc.73 rolls like any update, with no store layout
+  step.
+
+## [2026.12.24] - 2026-12-24
+
+2026.12.22 with limits on the regular expressions in Sieve scripts, the same
+as in 27.1-rc.73, and a search fix for servers on PostgreSQL. Upgrading is
+recommended.
+
+### Fixed
+- Sieve: what the regular expressions of a script may cost is limited, in
+  memory and in time. A script whose expressions cost too much isn't saved,
+  and the error says so. A search that takes longer than a second finds
+  nothing. When the expressions of a script take more than two seconds for a
+  message, or the text is too large for one of them, the script stops there,
+  and a message it hadn't filed yet is delivered as if there was no script.
+  Scripts saved before the update are held to the same limits. (#886)
+- PostgreSQL: a text search finds every message that contains the exact word.
+  A message whose text was taken for another language than English could be
+  left out. Very common English words, such as "above", still aren't
+  indexed. (#882)
+- PostgreSQL: a message with more than about 1 MB of text and a web address
+  in it is indexed for search. It failed, and the messages indexed together
+  with it had to wait. (#882)
+
+### Before you upgrade
+- 2026.12.22 to 2026.12.24 rolls like any update, with no store layout
+  step.
+- PostgreSQL: mail that arrived before the update keeps its old index entry,
+  so the search fix doesn't cover it until its account is reindexed (the
+  reindex accounts store maintenance task). It's heavy on a large store, so
+  nothing queues it for you.
+
 ## [27.1-rc.72] - 2026-12-23
 
 27.1-rc.71 with a search fix for servers on PostgreSQL, netcup's REST API as

@@ -13,6 +13,7 @@ use self::{expr::Expression, instruction::CompilerState};
 use super::{
     CompileError, ErrorType, Regex, Value,
     lexer::{Token, tokenizer::TokenInfo, word::Word},
+    regex_limit::{KEEP_COST, MAX_KEPT_COST, MAX_SCRIPT_COST, RegexError, build_regex},
 };
 
 pub mod actions;
@@ -487,8 +488,23 @@ impl CompilerState<'_> {
         if matches!(match_type, MatchType::Regex(_)) {
             for key in key_list {
                 if let Value::Text(expr) = key {
-                    match crate::runtime::tests::comparator::build_regex(expr) {
-                        Ok(regex) => {
+                    // inbuxa: all the patterns of a script are limited together,
+                    // and only the first few stay compiled in it
+                    let result = build_regex(expr).and_then(|compiled| {
+                        self.regex_cost = self.regex_cost.saturating_add(compiled.cost);
+                        if self.regex_cost <= MAX_SCRIPT_COST {
+                            Ok(compiled)
+                        } else {
+                            Err(RegexError::ScriptTooComplex)
+                        }
+                    });
+                    match result {
+                        Ok(compiled) => {
+                            let kept_cost = self.regex_kept_cost + compiled.cost + KEEP_COST;
+                            let regex = (kept_cost <= MAX_KEPT_COST).then(|| {
+                                self.regex_kept_cost = kept_cost;
+                                compiled
+                            });
                             *key = Value::Regex(Regex::new(expr.to_string(), regex));
                         }
                         Err(err) => {

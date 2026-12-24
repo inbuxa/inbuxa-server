@@ -572,8 +572,6 @@ dependencies = [
 [[package]]
 name = "fancy-regex"
 version = "0.19.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d301f5bf187b3c295fce6468d3875037a0bccc5f6b151c63cac2f85babf21912"
 dependencies = [
  "bit-set",
  "regex-automata",
@@ -1112,7 +1110,7 @@ dependencies = [
 
 [[package]]
 name = "imap_proto"
-version = "27.1.0-rc.72"
+version = "27.1.0-rc.73"
 dependencies = [
  "base64",
  "chrono",
@@ -1141,7 +1139,7 @@ dependencies = [
 
 [[package]]
 name = "inbuxa-outbound-tls"
-version = "27.1.0-rc.72"
+version = "27.1.0-rc.73"
 dependencies = [
  "idna",
  "mail-auth",
@@ -1203,7 +1201,7 @@ dependencies = [
 
 [[package]]
 name = "jmap_proto"
-version = "27.1.0-rc.72"
+version = "27.1.0-rc.73"
 dependencies = [
  "ahash",
  "calcard",
@@ -1689,7 +1687,7 @@ dependencies = [
 
 [[package]]
 name = "proc_macros"
-version = "27.1.0-rc.72"
+version = "27.1.0-rc.73"
 dependencies = [
  "quote",
  "syn 3.0.9",
@@ -1892,7 +1890,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "registry"
-version = "27.1.0-rc.72"
+version = "27.1.0-rc.73"
 dependencies = [
  "ahash",
  "hashify",
@@ -2620,7 +2618,7 @@ dependencies = [
 
 [[package]]
 name = "trc"
-version = "27.1.0-rc.72"
+version = "27.1.0-rc.73"
 dependencies = [
  "ahash",
  "base64",
@@ -2658,7 +2656,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "types"
-version = "27.1.0-rc.72"
+version = "27.1.0-rc.73"
 dependencies = [
  "blake3",
  "compact_str",
@@ -2709,7 +2707,7 @@ checksum = "b6c140620e7ffbb22c2dee59cafe6084a59b5ffc27a8859a5f0d494b5d52b6be"
 
 [[package]]
 name = "utils"
-version = "27.1.0-rc.72"
+version = "27.1.0-rc.73"
 dependencies = [
  "ahash",
  "arcstr",
