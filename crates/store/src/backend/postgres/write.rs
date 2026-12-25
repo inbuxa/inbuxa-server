@@ -20,7 +20,7 @@ use ahash::{AHashMap, AHashSet};
 use deadpool_postgres::{GenericClient, Object};
 use futures::{
     StreamExt, TryStreamExt,
-    future::{BoxFuture, try_join},
+    future::{BoxFuture, join},
     stream::FuturesOrdered,
 };
 use rand::RngExt;
@@ -47,9 +47,11 @@ pub(super) enum CommitError {
 // later, in order; the server still runs them in the order sent. Anything
 // that needs a reply to continue (asserts, merges, AddAndGet) drains the
 // queue first, so the first error reported is the real one and not
-// "current transaction is aborted".
+// "current transaction is aborted". Preparing a statement the connection
+// hasn't used yet waits for an answer too, without draining the queue:
+// whoever gets an error from the transaction asks `cause` for the real one.
 pub(super) struct Pipeline<'b, C> {
-    trx: &'b C,
+    pub(super) trx: &'b C,
     queue: FuturesOrdered<BoxFuture<'b, Result<(), CommitError>>>,
 }
 
@@ -120,6 +122,20 @@ impl<'b, C: GenericClient> Pipeline<'b, C> {
             result?;
         }
         Ok(())
+    }
+
+    /// What made the transaction fail. After an error PostgreSQL refuses
+    /// everything else in the transaction, so `err` may only say that, while
+    /// the reply with the error itself is still in the queue.
+    pub(super) async fn cause(&mut self, err: CommitError) -> CommitError {
+        match &err {
+            CommitError::Postgres(refused)
+                if refused.code() == Some(&SqlState::IN_FAILED_SQL_TRANSACTION) =>
+            {
+                self.flush().await.err().unwrap_or(err)
+            }
+            _ => err,
+        }
     }
 }
 
@@ -233,15 +249,17 @@ impl PostgresStore {
             // trip, behind the change ids, which other writes to the account
             // wait for from here on
             let statements = found.prepare(&trx).await?;
-            let (change_ids, found) = try_join(
+            // Both to the end: when a change id fails, the rows are refused
+            // because of it, and that isn't the error to report
+            let (change_ids, found) = join(
                 queries.try_collect::<Vec<_>>(),
                 found.fetch(&trx, &statements),
             )
-            .await?;
-            for (account_id, change_id) in change_ids {
+            .await;
+            for (account_id, change_id) in change_ids? {
                 result.push_change_id(account_id, change_id);
             }
-            found
+            found?
         } else {
             let statements = found.prepare(&trx).await?;
             found.fetch(&trx, &statements).await?
@@ -255,17 +273,29 @@ impl PostgresStore {
     async fn run_ops<C: GenericClient>(
         trx: &C,
         batch: &Batch<'_>,
+        result: AssignedIds,
+        found: FoundRows,
+    ) -> Result<AssignedIds, CommitError> {
+        let mut pipeline = Pipeline::new(trx);
+        match Self::queue_ops(&mut pipeline, batch, result, found).await {
+            Ok(result) => Ok(result),
+            Err(err) => Err(pipeline.cause(err).await),
+        }
+    }
+
+    async fn queue_ops<'b, C: GenericClient>(
+        pipeline: &mut Pipeline<'b, C>,
+        batch: &'b Batch<'_>,
         mut result: AssignedIds,
         mut found: FoundRows,
     ) -> Result<AssignedIds, CommitError> {
+        let trx = pipeline.trx;
         let mut account_id = u32::MAX;
         let mut collection = u8::MAX;
         let mut document_id = u32::MAX;
         let mut change_id = 0u64;
         let mut asserted_values = AHashMap::new();
         let has_changes = !batch.changes.is_empty();
-
-        let mut pipeline = Pipeline::new(trx);
 
         for op in batch.ops.iter() {
             match op {

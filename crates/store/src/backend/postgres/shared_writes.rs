@@ -29,7 +29,7 @@ use crate::{
         Batch, MAX_COMMIT_ATTEMPTS, MAX_COMMIT_TIME, Operation, QueueClass, ValueClass, ValueOp,
     },
 };
-use deadpool_postgres::{Object, Pool};
+use deadpool_postgres::{GenericClient, Object, Pool};
 use parking_lot::Mutex;
 use rand::RngExt;
 use std::{
@@ -137,6 +137,18 @@ impl Rows {
             .start()
             .await?;
         let mut pipeline = Pipeline::new(&trx);
+        if let Err(err) = self.queue(&mut pipeline).await {
+            return Err(pipeline.cause(err).await);
+        }
+        drop(pipeline);
+        trx.commit().await.map_err(Into::into)
+    }
+
+    async fn queue<'b, C: GenericClient>(
+        &self,
+        pipeline: &mut Pipeline<'b, C>,
+    ) -> Result<(), CommitError> {
+        let trx = pipeline.trx;
 
         // One statement per table for the rows set, and one for those removed
         let mut tables = BTreeMap::<u8, (Vec<Vec<u8>>, Vec<Vec<u8>>, Vec<Vec<u8>>)>::new();
@@ -207,9 +219,7 @@ impl Rows {
             }
         }
 
-        pipeline.flush().await?;
-        drop(pipeline);
-        trx.commit().await.map_err(Into::into)
+        pipeline.flush().await
     }
 
     /// Saves the rows, trying again after a collision. The second part of the

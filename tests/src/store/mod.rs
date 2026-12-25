@@ -34,6 +34,8 @@ pub mod singleton_lease; // inbuxa: #437, one node at a time does the singleton 
 pub mod sql_timeout;
 pub mod task_locks; // inbuxa: task locks across nodes
 pub mod task_panics; // inbuxa: tasks that panic back off
+#[cfg(feature = "postgres")]
+pub mod write_conflicts; // inbuxa: writes that meet another one
 
 use crate::utils::server::TestServerBuilder;
 use std::io::Read;
