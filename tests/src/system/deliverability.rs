@@ -13,6 +13,7 @@ use crate::utils::{
     dns::DnsCache,
     server::{TestServer, TestServerBuilder},
 };
+use common::Server;
 use inbuxa_features::deliverability::{AddressSource, DkimState, ListingState};
 use mail_auth::{
     DnssecStatus, MX, common::parse::TxtRecordParser, dmarc::Dmarc, mta_sts::MtaSts,
@@ -23,9 +24,11 @@ use registry::schema::{
     structs::{CertificateManagement, DkimManagement, DnsManagement, Domain, Tenant, UserRoles},
 };
 use serde_json::{Value, json};
+use services::inbuxa_deliverability::next_check;
 use smtp::outbound::mta_sts::lookup::STS_TEST_POLICY;
 use std::{
     net::IpAddr,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use types::id::Id;
@@ -66,6 +69,16 @@ async fn domain(admin: &Account, name: &str, tenant: Option<Id>) -> Id {
             ..Default::default()
         })
         .await
+}
+
+/// The same server, with a cluster role that leaves out outboundMta.
+fn without_outbound_mta(server: &Server) -> Server {
+    let mut core = (*server.core).clone();
+    core.network.roles.outbound_mta = false;
+    Server {
+        inner: server.inner.clone(),
+        core: Arc::new(core),
+    }
 }
 
 pub async fn test(test: &mut TestServer) {
@@ -110,6 +123,16 @@ pub async fn test(test: &mut TestServer) {
     assert!(
         response["updated"]["singleton"].is_null() && response["updated"].is_object(),
         "{response}"
+    );
+
+    // --- When the daily check runs (DL-14) --------------------------------
+    // A node that sends mail and has no report yet is due at once. One
+    // without the outboundMta role never keeps a report: it was due at once
+    // forever, and read the store in a loop.
+    assert_eq!(next_check(&server).await, Duration::ZERO);
+    assert_eq!(
+        next_check(&without_outbound_mta(&server)).await,
+        Duration::from_secs(600)
     );
 
     // --- What the world says about this node ------------------------------
@@ -202,6 +225,8 @@ pub async fn test(test: &mut TestServer) {
     )
     .await
     .expect("the check runs");
+    // DL-14: the report it kept puts the next one off
+    assert!(next_check(&server).await > Duration::ZERO);
 
     // DL-2: no addresses set, so what the EHLO name resolves to
     assert_eq!(report.addresses.len(), 1, "{report:#?}");

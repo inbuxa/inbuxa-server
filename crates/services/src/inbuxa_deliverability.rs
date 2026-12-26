@@ -49,6 +49,12 @@ const MTA_STS_TIMEOUT: Duration = Duration::from_secs(10);
 const DAY: u64 = 86_400;
 /// After a start, wait this long before a run that's overdue.
 const SETTLE: Duration = Duration::from_secs(120);
+/// A node that sends no mail has nothing to check: how long until it looks
+/// at its cluster role again.
+const ROLE_RECHECK: Duration = Duration::from_secs(600);
+/// After a check that failed, or a last report that can't be read, wait this
+/// long before trying again.
+const RETRY: Duration = Duration::from_secs(3600);
 
 /// DL-15: wakes this node's check, from **Check now** here or on another node.
 pub static CHECK_NOW: LazyLock<Notify> = LazyLock::new(Notify::new);
@@ -79,18 +85,10 @@ fn manually_rate_limited(checked_at: u64, current_time: u64) -> bool {
 
 pub fn spawn_deliverability(inner: Arc<Inner>) {
     tokio::spawn(async move {
-        let mut first = true;
+        let mut at_least = SETTLE;
         loop {
-            let server = inner.build_server();
-            let wait = match due_in(&server).await {
-                Ok(wait) => wait,
-                Err(err) => {
-                    trc::error!(err.details("Failed to read the deliverability report"));
-                    Duration::from_secs(3600)
-                }
-            };
-            let wait = if first { wait.max(SETTLE) } else { wait };
-            first = false;
+            let wait = next_check(&inner.build_server()).await.max(at_least);
+            at_least = Duration::ZERO;
             let asked = tokio::select! {
                 _ = tokio::time::sleep(wait) => false,
                 _ = CHECK_NOW.notified() => true,
@@ -109,9 +107,28 @@ pub fn spawn_deliverability(inner: Arc<Inner>) {
             }
             if let Err(err) = run(&server, CheckMode::for_request(asked)).await {
                 trc::error!(err.details("Failed to run the deliverability check"));
+                // No report was kept, so the check is still due: without this
+                // it would start again at once
+                at_least = RETRY;
             }
         }
     });
+}
+
+/// How long this node waits before its next daily check. Without the
+/// outboundMta role it never keeps a report, and a check that never ran is
+/// due now, so such a node waits to look at its role again instead.
+pub async fn next_check(server: &Server) -> Duration {
+    if !server.core.network.roles.outbound_mta {
+        return ROLE_RECHECK;
+    }
+    match due_in(server).await {
+        Ok(wait) => wait,
+        Err(err) => {
+            trc::error!(err.details("Failed to read the deliverability report"));
+            RETRY
+        }
+    }
 }
 
 /// DL-14: once a day, at a minute in the first hour of the day (UTC) that's
