@@ -53,8 +53,8 @@ There is one edition and no paid tier. Nothing checks a license key.
 **inbuxa** is its own project now, and it's built to stay that way.
 
 - **Its own release line.** Two series a year, in January and July, with one
-  version number across the suite. 27.1 ships in January 2027, and its release
-  candidates are out now. See [Versions and upgrades](https://docs.inbuxa.org/versions/).
+  version number across the suite. 27.1, the first one, is out. See [Versions
+  and upgrades](https://docs.inbuxa.org/versions/).
 - **Its own data layout.** From 27.1 the store's format belongs to **inbuxa** and
   changes when **inbuxa** needs it to.
 - **Its own security work.** Fixes are written and released here, under a

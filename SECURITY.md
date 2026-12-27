@@ -11,7 +11,7 @@ three more months of security fixes. The full policy is on
 | --- | --- |
 | `main` and the newest release | :white_check_mark: |
 | The previous series, for three months after a new one ships | Security fixes only |
-| 2026.x, until three months after 27.1 ships | Security fixes only |
+| 2026.x, until 1 April 2027 | Security fixes only |
 | Release candidates | Replaced by the next candidate |
 | Anything older | :x: |
 

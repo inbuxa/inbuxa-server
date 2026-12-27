@@ -5,8 +5,8 @@ All notable changes to inbuxa-server.
 Versions follow the inbuxa suite: a series (`27.1`), its patches (`27.1.3`),
 and release candidates before a series ships (`27.1-rc.1`). The tag is the
 version with a `v`. Releases before 27.1 are dated (`2026.11.10`). The 2026
-series is kept on the `release/2026` branch and gets security and data-loss
-fixes until 27.1 ships. Its releases are listed here too, by date.
+series is kept on the `release/2026` branch and gets security fixes until
+1 April 2027. Its releases are listed here too, by date.
 
 Each release's page has its container image and binaries:
 https://git.coffeylabs.org/inbuxa/inbuxa-server/releases. Security advisories:
@@ -14,6 +14,20 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
+
+## [27.1] - 2027-01-01
+
+The first release of the 27.1 series: 27.1-rc.74 with only the version
+changed, and inbuxa-migrate 27.1 in the image. What's new since 2026.x, and
+what to do before upgrading, is in the release notes:
+https://git.coffeylabs.org/inbuxa/inbuxa-server/releases/tag/v27.1. The
+candidates' entries below have every change.
+
+### Before you upgrade
+- From 2026.x: the first start upgrades the store, and that can't be undone.
+  Back up right before. In a cluster, stop every node, start one, wait for
+  "Upgraded the store layout to version 3", then start the others.
+- From 27.1-rc.20 or later: rolls like any update, with no store layout step.
 
 ## [27.1-rc.74] - 2026-12-29
 

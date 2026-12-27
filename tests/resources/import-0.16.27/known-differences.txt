@@ -38,6 +38,10 @@
 + /admin/roles/Tenant Administrator/enabled sysAuditGet
 + /admin/roles/Tenant Administrator/enabled sysComplianceGet
 + /admin/roles/Tenant Administrator/enabled sysDeliverabilityGet
++ /admin/roles/Tenant Administrator/enabled sysPasskeyCreate
++ /admin/roles/Tenant Administrator/enabled sysPasskeyDestroy
++ /admin/roles/Tenant Administrator/enabled sysPasskeyGet
++ /admin/roles/Tenant Administrator/enabled sysPasskeyUpdate
 + /admin/roles/Tenant Administrator/enabled sysScheduledReportGet
 + /admin/roles/Tenant Administrator/enabled sysScheduledReportUpdate
 
@@ -45,10 +49,18 @@
 # kept (PR #251; after.py checks it too), and the permissions for features
 # added since: migrations and Relay (27.1-rc.5), blob store changes, store
 # checks and snapshots (27.1-rc.16).
++ /admin/roles/User/enabled sysPasskeyCreate
++ /admin/roles/User/enabled sysPasskeyDestroy
++ /admin/roles/User/enabled sysPasskeyGet
++ /admin/roles/User/enabled sysPasskeyUpdate
 - /admin/applications Stalwart Web Interface enabled=True https://github.com/stalwartlabs/webui/releases/download/v1.0.11/webui.zip
 + /admin/applications Stalwart Web Interface enabled=False https://github.com/stalwartlabs/webui/releases/download/v1.0.11/webui.zip
 + /admin/roles/System Administrator/enabled sysBlobStoreChange
 + /admin/roles/System Administrator/enabled sysMigrationRun
++ /admin/roles/System Administrator/enabled sysPasskeyCreate
++ /admin/roles/System Administrator/enabled sysPasskeyDestroy
++ /admin/roles/System Administrator/enabled sysPasskeyGet
++ /admin/roles/System Administrator/enabled sysPasskeyUpdate
 + /admin/roles/System Administrator/enabled sysRelayGet
 + /admin/roles/System Administrator/enabled sysRelayQueueGet
 + /admin/roles/System Administrator/enabled sysRelayQueueUpdate
