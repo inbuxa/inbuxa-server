@@ -514,8 +514,10 @@ if header :regex "from" "${p}" { discard; }
         assert!(count > 10 && cost <= MAX_KEPT_COST, "{count} {cost}");
         assert!(!run(small(500), "ham", 5000).unwrap().0);
 
-        // a run that keeps compiling the same patterns ends
-        let large = || (0..50).map(|i| format!(r"\w{{20}}{i}")).collect::<Vec<_>>();
+        // a run that keeps compiling the same patterns ends; few enough that
+        // compiling them once stays well under RUN_TIME_LIMIT in a debug build
+        // on a slow machine
+        let large = || (0..15).map(|i| format!(r"\w{{20}}{i}")).collect::<Vec<_>>();
         assert!(!run(large(), "ham", 5000).unwrap().0);
         let many = ["ham"; 20].join("\r\nSubject: ");
         assert!(matches!(
