@@ -384,19 +384,17 @@ impl<T: SessionStream> SessionData<T> {
     /// inbuxa: the folder that has this name, not the one the name leads to: what
     /// DELETE and RENAME act on.
     pub fn get_mailbox_named(&self, mailbox_name: &str) -> Option<MailboxId> {
-        self.mailboxes
-            .lock()
-            .iter()
-            .find_map(|account| {
-                account
-                    .hidden_mailboxes
-                    .get(mailbox_name)
-                    .map(|mailbox_id| MailboxId {
-                        account_id: account.account_id,
-                        mailbox_id: *mailbox_id,
-                    })
-            })
-            .or_else(|| self.get_mailbox_by_name(mailbox_name))
+        // The lock is given back before the other lookup takes it
+        let hidden = self.mailboxes.lock().iter().find_map(|account| {
+            account
+                .hidden_mailboxes
+                .get(mailbox_name)
+                .map(|mailbox_id| MailboxId {
+                    account_id: account.account_id,
+                    mailbox_id: *mailbox_id,
+                })
+        });
+        hidden.or_else(|| self.get_mailbox_by_name(mailbox_name))
     }
 
     pub fn get_mailbox_by_name(&self, mailbox_name: &str) -> Option<MailboxId> {

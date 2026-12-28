@@ -8,6 +8,7 @@ pub mod acl;
 pub mod changes;
 pub mod copy;
 pub mod get;
+pub mod kept;
 pub mod mailbox;
 pub mod parse;
 pub mod query;

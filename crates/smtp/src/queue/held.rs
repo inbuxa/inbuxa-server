@@ -59,19 +59,37 @@ pub async fn release(server: &Server, queue_id: u64) -> trc::Result<bool> {
     let saved = MessageWrapper::new(message, queue_id, QueueName::default())
         .save_registry_changes(server, prev_events, modified)
         .await;
+    if !saved {
+        // inbuxa: it's still held: without its record nobody would see it again
+        return Err(trc::StoreEvent::UnexpectedError
+            .into_err()
+            .details("The held message could not be released")
+            .caused_by(trc::location!()));
+    }
     held::delete(server.store(), queue_id).await?;
     let _ = server.inner.ipc.queue_tx.send(QueueEvent::Refresh).await;
-    Ok(saved)
+    Ok(true)
 }
 
 /// Takes a held message out of the queue and tells its sender, with the
 /// reviewer's note if there is one. False when it's no longer queued.
 pub async fn reject(server: &Server, record: &Held, note: Option<&str>) -> trc::Result<bool> {
-    let removed = match server
-        .read_message(record.queue_id, QueueName::default())
-        .await
-    {
-        Some(message) => message.remove(server, None).await,
+    // inbuxa: a store that fails for a moment isn't a message that is gone: the
+    // record stays, and it can be tried again
+    let removed = match server.read_message_archive(record.queue_id).await? {
+        Some(archive) => {
+            let message = archive.deserialize::<Message>()?;
+            if !MessageWrapper::new(message, record.queue_id, QueueName::default())
+                .remove(server, None)
+                .await
+            {
+                return Err(trc::StoreEvent::UnexpectedError
+                    .into_err()
+                    .details("The held message could not be removed")
+                    .caused_by(trc::location!()));
+            }
+            true
+        }
         None => false,
     };
     held::delete(server.store(), record.queue_id).await?;

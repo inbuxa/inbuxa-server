@@ -26,10 +26,20 @@ fn topological_sort<T>(
     create: &mut VecMap<String, T>,
     graph: HashMap<String, Vec<String>>,
 ) -> trc::Result<VecMap<String, T>> {
+    // inbuxa: by id, in one pass. Looking each one up in the list, for every
+    // reference and every removal, took time quadratic in the number of creates,
+    // which isn't checked yet at this point
+    let mut order = Vec::with_capacity(create.len());
+    let mut pending = HashMap::with_capacity(create.len());
+    for (id, value) in std::mem::take(create) {
+        order.push(id.clone());
+        pending.insert(id, value);
+    }
+
     // Make sure all references exist
     for (from_id, to_ids) in graph.iter() {
         for to_id in to_ids {
-            if !create.contains_key(to_id) {
+            if !pending.contains_key(to_id) {
                 return Err(trc::JmapEvent::InvalidResultReference.into_err().details(
                     format_compact!(
                         "Invalid reference to non-existing object {to_id:?} from {from_id:?}"
@@ -39,17 +49,20 @@ fn topological_sort<T>(
         }
     }
 
-    let mut sorted_create = VecMap::with_capacity(create.len());
+    let mut sorted_create = VecMap::with_capacity(order.len());
     let mut it_stack = Vec::new();
-    let keys = graph.keys().cloned().collect::<Vec<_>>();
-    let mut it = keys.iter();
+    let mut it = order
+        .iter()
+        .filter(|id| graph.contains_key(*id))
+        .collect::<Vec<_>>()
+        .into_iter();
 
-    'main: loop {
+    loop {
         while let Some(from_id) = it.next() {
             // Already placed: its references were placed before it, so
             // walking them again only repeats work (exponentially so when
             // creates share references).
-            if !create.contains_key(from_id) {
+            if !pending.contains_key(from_id) {
                 continue;
             }
             if let Some(to_ids) = graph.get(from_id) {
@@ -59,32 +72,24 @@ fn topological_sort<T>(
                         .into_err()
                         .details("Cyclical references are not allowed."));
                 }
-                it = to_ids.iter();
-                continue;
-            } else if let Some((id, value)) = create.remove_entry(from_id) {
+                it = to_ids.iter().collect::<Vec<_>>().into_iter();
+            } else if let Some((id, value)) = pending.remove_entry(from_id) {
                 sorted_create.append(id, value);
-                if create.is_empty() {
-                    break 'main;
-                }
             }
         }
 
-        if let Some((prev_it, from_id)) = it_stack.pop() {
-            it = prev_it;
-            if let Some((id, value)) = create.remove_entry(from_id) {
-                sorted_create.append(id, value);
-                if create.is_empty() {
-                    break 'main;
-                }
-            }
-        } else {
+        let Some((prev_it, from_id)) = it_stack.pop() else {
             break;
+        };
+        it = prev_it;
+        if let Some((id, value)) = pending.remove_entry(from_id) {
+            sorted_create.append(id, value);
         }
     }
 
     // Add remaining items
-    if !create.is_empty() {
-        for (id, value) in std::mem::take(create) {
+    for id in &order {
+        if let Some((id, value)) = pending.remove_entry(id) {
             sorted_create.append(id, value);
         }
     }
@@ -93,6 +98,38 @@ fn topological_sort<T>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn many_creates_are_sorted_in_one_pass() {
+        // As many as fit in a request of 10 MB: each refers to the last one
+        const N: usize = 200_000;
+        let mut create = utils::map::vec_map::VecMap::with_capacity(N);
+        let mut graph = std::collections::HashMap::with_capacity(N);
+        for i in 0..N {
+            create.append(format!("c{i}"), i);
+            if i != N - 1 {
+                graph.insert(format!("c{i}"), vec![format!("c{}", N - 1)]);
+            }
+        }
+        let started = std::time::Instant::now();
+        let sorted = super::topological_sort(&mut create, graph).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let order = sorted.into_iter().map(|(_, v)| v).collect::<Vec<_>>();
+        assert_eq!(order[0], N - 1);
+        assert!(order[1..].iter().copied().eq(0..N - 1));
+    }
+
+    #[test]
+    fn a_cycle_is_refused() {
+        let mut create = utils::map::vec_map::VecMap::new();
+        create.append("a".to_string(), 0);
+        create.append("b".to_string(), 1);
+        let graph = std::collections::HashMap::from([
+            ("a".to_string(), vec!["b".to_string()]),
+            ("b".to_string(), vec!["a".to_string()]),
+        ]);
+        assert!(super::topological_sort(&mut create, graph).is_err());
+    }
+
     #[test]
     fn topological_sort_visits_each_create_once() {
         // b0 -> {b1, b2}, b1 -> {b2, b3}, ...: an acyclic graph that a walk

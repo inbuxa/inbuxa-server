@@ -6,6 +6,7 @@
  * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
+use crate::blob::get::AnswerSize;
 use crate::changes::state::JmapCacheState;
 use common::{Server, auth::AccessToken};
 use email::{
@@ -152,6 +153,7 @@ impl EmailGet for Server {
             }
         }
 
+        let mut answer_size = AnswerSize::default();
         for ids in ids.chunks(READ_BATCH_SIZE) {
             // inbuxa: the metadata of a batch of messages in one round trip
             let keys = ids
@@ -420,6 +422,7 @@ impl EmailGet for Server {
                         }
                         EmailProperty::BodyValues => {
                             let mut body_values = Map::with_capacity(contents.parts.len());
+                            let mut values_size = 0;
                             for (part_id, part) in contents.parts.iter().enumerate() {
                                 if part.is_text_mime_type()
                                     && (fetch_all_body_values
@@ -440,6 +443,7 @@ impl EmailGet for Server {
                                         _ => unreachable!(),
                                     };
 
+                                    values_size += value.len();
                                     body_values.insert_unchecked(
                                         Key::Owned(part_id.to_string()),
                                         Map::with_capacity(3)
@@ -455,6 +459,7 @@ impl EmailGet for Server {
                                     );
                                 }
                             }
+                            answer_size.add(values_size)?;
                             email.insert_unchecked(EmailProperty::BodyValues, body_values);
                         }
 

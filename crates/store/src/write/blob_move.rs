@@ -141,6 +141,7 @@ impl MovingBlobStore {
             return Ok(Some(data));
         }
         let old = self.old.load_full();
+        let mut failed = None;
         for old in old.iter() {
             match Box::pin(old.store.raw_get(key)).await {
                 Ok(Some(data)) => {
@@ -161,18 +162,22 @@ impl MovingBlobStore {
                 }
                 Ok(None) => {}
                 Err(err) => {
-                    // An old store that fails is skipped, not fatal: the
-                    // current store answered, and it had nothing
-                    trc::error!(
+                    // Another old store may still have it
+                    failed = Some(
                         err.details("An old blob store failed to read")
                             .ctx(trc::Key::Id, old.change_id)
                             .ctx(trc::Key::Key, key)
-                            .caused_by(trc::location!())
+                            .caused_by(trc::location!()),
                     );
                 }
             }
         }
-        Ok(None)
+        // inbuxa: a store that failed may be the one that has it: that's an error
+        // to try again, not a blob that doesn't exist
+        match failed {
+            Some(err) => Err(err),
+            None => Ok(None),
+        }
     }
 
     /// Whether a read would find the blob: in the current store or in an
@@ -288,6 +293,11 @@ mod tests {
             moving.get_blob(b"nowhere", 0..usize::MAX).await.unwrap(),
             None
         );
+
+        // An old store that fails may have it: an error, not a missing blob. A
+        // file where the store has a folder makes it fail.
+        std::fs::write(root.join("old").join("1"), b"").unwrap();
+        assert!(moving.get_blob(&[1, 2, 3], 0..usize::MAX).await.is_err());
 
         // Writes and deletes touch only the new store
         moving

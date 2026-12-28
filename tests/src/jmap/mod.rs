@@ -201,6 +201,7 @@ pub async fn jmap_tests() {
     mail::mailbox::test(&test).await;
     mail::acl::test(&test).await;
     mail::sieve_script::test(&test).await;
+    mail::kept::test(&test).await;
     mail::vacation_response::test(&test).await;
     mail::submission::test(&test).await;
 

@@ -28,6 +28,29 @@ use trc::AddContext;
 use types::{blob::BlobClass, collection::Collection, id::Id, type_state::DataType};
 use utils::map::vec_map::VecMap;
 
+/// inbuxa: how much text and file data one call answers with. It's held in memory
+/// until the client has read it.
+const MAX_ANSWER_SIZE: usize = 64 * 1024 * 1024;
+
+/// inbuxa: counts what a call answers with. The first object always fits,
+/// whatever its size, so that everything can be fetched on its own.
+#[derive(Default)]
+pub(crate) struct AnswerSize(usize);
+
+impl AnswerSize {
+    pub fn add(&mut self, size: usize) -> trc::Result<()> {
+        let is_first = self.0 == 0;
+        self.0 = self.0.saturating_add(size);
+        if is_first || self.0 <= MAX_ANSWER_SIZE {
+            Ok(())
+        } else {
+            Err(trc::JmapEvent::RequestTooLarge
+                .into_err()
+                .details("The answer would be too large: ask for fewer objects at a time."))
+        }
+    }
+}
+
 pub trait BlobOperations: Sync + Send {
     fn blob_get(
         &self,
@@ -68,6 +91,11 @@ impl BlobOperations for Server {
             .map(|length| range_from.saturating_add(length))
             .unwrap_or(usize::MAX);
 
+        let data_properties = properties
+            .iter()
+            .filter(|property| matches!(property, BlobProperty::Data(_)))
+            .count();
+        let mut answer_size = AnswerSize::default();
         for blob_id in ids {
             if let Some(bytes) = self.blob_download(&blob_id, access_token).await? {
                 let mut blob = Map::with_capacity(properties.len());
@@ -83,6 +111,7 @@ impl BlobOperations for Server {
                     bytes.get(range_from..range_to).unwrap_or_default()
                 };
 
+                answer_size.add(bytes_range.len().saturating_mul(data_properties))?;
                 for property in &properties {
                     let mut property = property.clone();
                     let value: Value<'static, BlobProperty, BlobValue> = match &property {
@@ -270,5 +299,22 @@ impl BlobOperations for Server {
         }
 
         Ok(response)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AnswerSize, MAX_ANSWER_SIZE};
+
+    #[test]
+    fn one_answer_holds_so_much() {
+        let mut size = AnswerSize::default();
+        size.add(MAX_ANSWER_SIZE * 2).unwrap();
+        assert!(size.add(1).is_err());
+
+        let mut size = AnswerSize::default();
+        size.add(MAX_ANSWER_SIZE - 1).unwrap();
+        size.add(1).unwrap();
+        assert!(size.add(1).is_err());
     }
 }

@@ -575,6 +575,32 @@ pub async fn test_failed_select(imap: &mut ImapConnection) {
 // inbuxa: #541: creates and renames of one name from many sessions at the
 // same moment leave exactly one mailbox with that name; every other session
 // is told it already exists.
+// inbuxa: a new folder that has a default folder's name leads to that default
+// folder when it's opened, but it's the new one that is deleted or renamed
+pub async fn test_same_name_as_default(test: &TestServer) {
+    println!("Running tests for folders named as a default one...");
+    let mut imap = test.account("jdoe@example.com").imap_client().await;
+    imap.send_ok("CREATE \"My Sent\" (USE (\\Sent))").await;
+    imap.append(
+        "My Sent",
+        "From: jdoe@example.com\r\nSubject: Sent earlier\r\n\r\nKeep this.\r\n",
+    )
+    .await;
+    for command in [
+        "DELETE \"Sent Items\"",
+        "RENAME \"Sent Items\" \"Other Sent\"",
+    ] {
+        imap.send_ok("CREATE \"Sent Items\"").await;
+        imap.send_ok(command).await;
+        imap.send("STATUS \"My Sent\" (MESSAGES)").await;
+        imap.assert_read(Type::Tagged, ResponseType::Ok)
+            .await
+            .assert_contains("MESSAGES 1");
+    }
+    imap.send_ok("DELETE \"Other Sent\"").await;
+    imap.send_ok("DELETE \"My Sent\"").await;
+}
+
 pub async fn test_concurrent_create(test: &TestServer) {
     println!("Running concurrent mailbox create tests...");
 

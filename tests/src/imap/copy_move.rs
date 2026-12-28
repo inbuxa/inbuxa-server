@@ -37,6 +37,29 @@ pub async fn test(imap: &mut ImapConnection, imap_check: &mut ImapConnection) {
         .await
         .assert_response_code("TRYCREATE");
 
+    // inbuxa: copies keep the order of the source, and COPYUID pairs each one with
+    // its own copy, also when some were there already
+    let copy_uid = |lines: Vec<String>| {
+        let line = lines.iter().find(|l| l.contains("COPYUID")).unwrap();
+        let code = line.split_once("COPYUID ").unwrap().1;
+        let mut parts = code.split_once(']').unwrap().0.split(' ').skip(1);
+        (
+            parts.next().unwrap().to_string(),
+            parts.next().unwrap().to_string(),
+        )
+    };
+    imap_check.send_ok("CREATE \"In Order\"").await;
+    imap_check.send("UID COPY 1:10 \"In Order\"").await;
+    let lines = imap_check.assert_read(Type::Tagged, ResponseType::Ok).await;
+    assert_eq!(copy_uid(lines), ("1:10".into(), "1:10".into()));
+    imap_check.send_ok("CREATE \"In Pairs\"").await;
+    imap_check.send_ok("UID COPY 5 \"In Pairs\"").await;
+    imap_check.send("UID COPY 4:6 \"In Pairs\"").await;
+    let lines = imap_check.assert_read(Type::Tagged, ResponseType::Ok).await;
+    assert_eq!(copy_uid(lines), ("4:6".into(), "2,1,3".into()));
+    imap_check.send_ok("DELETE \"In Order\"").await;
+    imap_check.send_ok("DELETE \"In Pairs\"").await;
+
     // Create test folders
     imap_check.send("CREATE \"Scamorza Affumicata\"").await;
     imap_check.assert_read(Type::Tagged, ResponseType::Ok).await;

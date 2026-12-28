@@ -7,11 +7,12 @@
  */
 
 use crate::utils::{
-    imap::AssertResult,
+    imap::{AssertResult, Type},
     pop3::{Pop3Connection, ResponseType},
     server::TestServer,
     smtp::SmtpConnection,
 };
+use imap_proto::ResponseType as ImapResponseType;
 use registry::schema::{prelude::Property, structs::Imap};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -233,6 +234,14 @@ pub async fn test(test: &TestServer) {
         .await
         .assert_contains("TPS Report 2");
 
+    // inbuxa: DELE takes a message out of the Inbox only: the first is in another
+    // folder too, and the second is moved to one while the session is open
+    let mut imap = account.imap_client().await;
+    imap.send_ok("CREATE \"Filed\"").await;
+    imap.send_ok("SELECT INBOX").await;
+    imap.send_ok("COPY 1 \"Filed\"").await;
+    imap.send_ok("MOVE 2 \"Filed\"").await;
+
     // DELE using pipelining
     pop3.send("DELE 1\r\nDELE 2").await;
     pop3.assert_read(ResponseType::Ok).await;
@@ -246,6 +255,11 @@ pub async fn test(test: &TestServer) {
         .await
         .assert_contains("+OK 0 0");
     pop3.send("QUIT").await;
+    imap.send("STATUS \"Filed\" (MESSAGES)").await;
+    imap.assert_read(Type::Tagged, ImapResponseType::Ok)
+        .await
+        .assert_contains("MESSAGES 2");
+    imap.send_ok("DELETE \"Filed\"").await;
 
     // inbuxa: with plain-text sign-in turned off, a clear-text connection is
     // offered no mechanism and accepts none, bearer tokens included
