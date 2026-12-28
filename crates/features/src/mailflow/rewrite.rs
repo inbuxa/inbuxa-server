@@ -18,14 +18,17 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use mail_builder::encoders::quoted_printable::QuotedPrintableEncoder;
-use mail_parser::{HeaderName, MessageParser, PartType};
+use mail_parser::{HeaderName, Message, MessageParser, PartType};
 
 use super::rules::Position;
 
-/// A header value, as an RFC 2047 encoded word when it isn't plain ASCII.
+/// A header value on one line, as an RFC 2047 encoded word when it isn't plain
+/// ASCII. A decoded value may hold line breaks its sender encoded, and written
+/// back as they are they'd start headers of the sender's own.
 pub fn header_value(value: &str) -> String {
+    let value = value.replace(char::is_control, " ");
     if value.is_ascii() {
-        value.to_string()
+        value
     } else {
         format!("=?utf-8?B?{}?=", STANDARD.encode(value))
     }
@@ -65,39 +68,57 @@ pub fn remove_header(message: &[u8], name: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The Subject header replaced by `subject` (added if there was none).
+/// The Subject header replaced by `subject` (added if there was none). Of
+/// several, the first is replaced and the others are taken out: programs differ
+/// in which one they show.
 pub fn set_subject(message: &[u8], subject: &str) -> Vec<u8> {
     let line = format!("Subject: {}\r\n", header_value(subject));
     let parsed = MessageParser::new().parse_headers(message);
-    match parsed
-        .as_ref()
-        .and_then(|p| p.headers().iter().find(|h| h.name == HeaderName::Subject))
-    {
-        Some(header) => {
-            let mut out = Vec::with_capacity(message.len() + line.len());
-            out.extend_from_slice(&message[..header.offset_field as usize]);
-            out.extend_from_slice(line.as_bytes());
-            out.extend_from_slice(&message[header.offset_end as usize..]);
-            out
-        }
-        None => {
-            let mut out = line.into_bytes();
-            out.extend_from_slice(message);
-            out
-        }
+    let mut ranges = parsed.as_ref().map(subject_ranges).unwrap_or_default();
+    ranges.sort_unstable();
+    let mut out = Vec::with_capacity(message.len() + line.len());
+    let mut at = 0;
+    if ranges.is_empty() {
+        out.extend_from_slice(line.as_bytes());
     }
+    for (pos, (start, end)) in ranges.into_iter().enumerate() {
+        out.extend_from_slice(&message[at..start]);
+        if pos == 0 {
+            out.extend_from_slice(line.as_bytes());
+        }
+        at = end;
+    }
+    out.extend_from_slice(&message[at..]);
+    out
+}
+
+/// Where the message's Subject headers are.
+fn subject_ranges(message: &Message<'_>) -> Vec<(usize, usize)> {
+    message
+        .headers()
+        .iter()
+        .filter(|h| h.name == HeaderName::Subject)
+        .map(|h| (h.offset_field as usize, h.offset_end as usize))
+        .collect()
 }
 
 /// `prefix` put before the subject, unless it's already there.
 pub fn prefix_subject(message: &[u8], prefix: &str) -> Option<Vec<u8>> {
     let parsed = MessageParser::new().parse_headers(message)?;
     let subject = parsed.subject().unwrap_or_default();
-    if subject.trim_start().starts_with(prefix.trim()) {
+    if subject.trim_start().starts_with(prefix.trim()) && subject_ranges(&parsed).len() == 1 {
         return None;
     }
     Some(set_subject(
         message,
-        &format!("{} {}", prefix.trim(), subject.trim_start()),
+        &format!(
+            "{} {}",
+            prefix.trim(),
+            subject
+                .trim_start()
+                .trim_start_matches(prefix.trim())
+                .trim_start()
+        ),
     ))
 }
 
@@ -342,5 +363,48 @@ mod tests {
         );
         // Outgoing, a reply that carries it already keeps one copy
         assert!(add_disclaimer(message.as_bytes(), warning, None, Position::Top, true).is_none());
+    }
+
+    #[test]
+    fn a_subject_adds_no_headers() {
+        // "Hello", then a From header, inside one encoded word
+        let encoded = STANDARD.encode("Hello\r\nFrom: Boss <boss@example.org>\r\nX: y");
+        let message = format!(
+            "From: a@example.com\r\nSubject: =?utf-8?B?{encoded}?=\r\nTo: b@example.org\r\n\r\nBody\r\n"
+        );
+        for out in [
+            prefix_subject(message.as_bytes(), "[EXTERNAL]").unwrap(),
+            set_subject(message.as_bytes(), "One\nFrom: two\r\u{0}é"),
+            add_header(message.as_bytes(), "X-Test", "One\r\nFrom: two"),
+        ] {
+            let parsed = MessageParser::new().parse(&out).unwrap();
+            assert_eq!(
+                parsed
+                    .headers()
+                    .iter()
+                    .filter(|h| h.name == HeaderName::From)
+                    .count(),
+                1
+            );
+            assert_eq!(parsed.body_text(0).unwrap().trim(), "Body");
+        }
+    }
+
+    #[test]
+    fn one_subject_is_left() {
+        for (message, expected) in [
+            (
+                "Subject: One\r\nFrom: a@example.com\r\nSubject: Two\r\n\r\nBody\r\n",
+                "Subject: [X] Two\r\nFrom: a@example.com\r\n\r\nBody\r\n",
+            ),
+            (
+                "Subject: One\r\nSubject: [X] Two\r\n\r\nBody\r\n",
+                "Subject: [X] Two\r\n\r\nBody\r\n",
+            ),
+        ] {
+            let out = prefix_subject(message.as_bytes(), "[X]").unwrap();
+            assert_eq!(String::from_utf8_lossy(&out), expected);
+        }
+        assert!(prefix_subject(b"Subject: [X] Two\r\n\r\nBody\r\n", "[X]").is_none());
     }
 }

@@ -122,6 +122,7 @@ impl<T: SessionStream> SessionData<T> {
             account_id,
             prefix: mailbox_prefix,
             mailbox_names: BTreeMap::new(),
+            hidden_mailboxes: AHashMap::new(),
             mailbox_state: AHashMap::with_capacity(cache.mailboxes.items.len()),
             last_change_id: cache.last_change_id,
         };
@@ -171,6 +172,11 @@ impl<T: SessionStream> SessionData<T> {
                 .and_then(|f| special_uses.get(&f.special_use))
                 .copied()
                 .unwrap_or(mailbox.document_id);
+            if effective_mailbox_id != mailbox.document_id {
+                account
+                    .hidden_mailboxes
+                    .insert(mailbox_name.clone(), mailbox.document_id);
+            }
             account
                 .mailbox_names
                 .insert(mailbox_name, effective_mailbox_id);
@@ -373,6 +379,24 @@ impl<T: SessionStream> SessionData<T> {
         }
 
         Ok(changes)
+    }
+
+    /// inbuxa: the folder that has this name, not the one the name leads to: what
+    /// DELETE and RENAME act on.
+    pub fn get_mailbox_named(&self, mailbox_name: &str) -> Option<MailboxId> {
+        self.mailboxes
+            .lock()
+            .iter()
+            .find_map(|account| {
+                account
+                    .hidden_mailboxes
+                    .get(mailbox_name)
+                    .map(|mailbox_id| MailboxId {
+                        account_id: account.account_id,
+                        mailbox_id: *mailbox_id,
+                    })
+            })
+            .or_else(|| self.get_mailbox_by_name(mailbox_name))
     }
 
     pub fn get_mailbox_by_name(&self, mailbox_name: &str) -> Option<MailboxId> {

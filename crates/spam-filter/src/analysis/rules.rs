@@ -11,6 +11,8 @@ use common::{
     config::mailstore::spamfilter::{IpResolver, Location},
 };
 
+use store::ahash::AHashSet;
+
 use crate::{
     SpamFilterContext, TextPart,
     modules::expression::{EmailHeader, SpamFilterResolver, StringResolver},
@@ -148,6 +150,8 @@ impl SpamFilterAnalyzeRules for Server {
         }
 
         if !self.core.spam.rules.body.is_empty() {
+            let text_parts = ctx.input.message.text_body.iter().collect::<AHashSet<_>>();
+            let html_parts = ctx.input.message.html_body.iter().collect::<AHashSet<_>>();
             for (idx, part) in ctx.output.text_parts.iter().enumerate() {
                 let text = match part {
                     TextPart::Plain { text_body, .. } => *text_body,
@@ -155,9 +159,9 @@ impl SpamFilterAnalyzeRules for Server {
                     TextPart::None => continue,
                 };
                 let idx = idx as u32;
-                let location = if ctx.input.message.text_body.contains(&idx) {
+                let location = if text_parts.contains(&idx) {
                     Location::BodyText
-                } else if ctx.input.message.html_body.contains(&idx) {
+                } else if html_parts.contains(&idx) {
                     Location::BodyHtml
                 } else {
                     Location::Attachment

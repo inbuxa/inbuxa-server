@@ -261,7 +261,12 @@ pub(crate) fn fn_split_n(v: Vec<Variable>) -> Variable {
     let mut v = v.into_iter();
     let value = v.next().unwrap().into_string();
     let arg = v.next().unwrap().into_string();
-    let num = v.next().unwrap().to_integer().unwrap_or_default() as usize;
+    // inbuxa: an empty separator cuts nothing: it would be found every time
+    let num = if arg.as_str().is_empty() {
+        0
+    } else {
+        v.next().unwrap().to_integer().unwrap_or_default() as usize
+    };
 
     fn split_n<'x, 'y>(s: &'x str, arg: &'y str, num: usize, mut f: impl FnMut(&'x str)) {
         let mut s = s;

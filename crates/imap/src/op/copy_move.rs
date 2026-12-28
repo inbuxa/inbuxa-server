@@ -267,6 +267,11 @@ impl<T: SessionStream> SessionData<T> {
         let mut did_move = false;
         let mut copied_ids = Vec::with_capacity(ids.len());
 
+        // inbuxa: in the order they have in the source mailbox, which they then
+        // keep in the other one
+        let mut ids = ids.into_iter().collect::<Vec<_>>();
+        ids.sort_unstable_by_key(|(_, imap_id)| imap_id.uid);
+
         if src_mailbox.id.account_id == dest_mailbox.account_id {
             // Mailboxes are in the same account
             let account_id = src_mailbox.id.account_id;
@@ -279,7 +284,7 @@ impl<T: SessionStream> SessionData<T> {
                 copied_ids.clear();
                 did_move = false;
 
-                for (&id, imap_id) in &ids {
+                for &(id, imap_id) in &ids {
                     // Obtain mailbox tags
                     let data_ = if let Some(result) = self
                         .get_message_data(account_id, id)
@@ -734,14 +739,15 @@ impl<T: SessionStream> SessionData<T> {
             .map(|m| m.uid_validity as u32)
             .unwrap_or_default();
 
+        // inbuxa: RFC 4315: the n-th source UID became the n-th destination UID,
+        // so the two are sorted as pairs
+        copied_ids.sort_unstable();
         let mut src_uids = Vec::with_capacity(copied_ids.len());
         let mut dest_uids = Vec::with_capacity(copied_ids.len());
         for (src_uid, dest_uid) in copied_ids {
             src_uids.push(src_uid);
             dest_uids.push(dest_uid);
         }
-        src_uids.sort_unstable();
-        dest_uids.sort_unstable();
 
         trc::event!(
             Imap(if is_move {

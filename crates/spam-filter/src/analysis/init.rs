@@ -11,6 +11,7 @@ use common::Server;
 use mail_auth::DmarcResult;
 use mail_parser::{HeaderName, PartType, parsers::fields::thread::thread_name};
 use nlp::tokenizers::types::{TokenType, TypesTokenizer};
+use store::ahash::AHashSet;
 
 use crate::{
     Email, Hostname, IpParts, Recipient, SpamFilterContext, SpamFilterInput, SpamFilterOutput,
@@ -35,6 +36,8 @@ const POSTMASTER_ADDRESSES: [&str; 3] = ["postmaster", "mailer-daemon", "root"];
 pub const MAX_TOKENS_PER_PART: usize = 25_000;
 pub const MAX_TOKENS_PER_MESSAGE: usize = 100_000;
 pub const MAX_HTML_BYTES_PER_MESSAGE: usize = 1024 * 1024;
+// inbuxa: how many To, Cc and Bcc addresses are looked at
+pub const MAX_HEADER_RECIPIENTS: usize = 1_000;
 
 impl SpamFilterInit for Server {
     fn spam_filter_init<'x>(&self, mut input: SpamFilterInput<'x>) -> SpamFilterContext<'x> {
@@ -44,6 +47,15 @@ impl SpamFilterInit for Server {
         let mut recipients_to = Vec::new();
         let mut recipients_cc = Vec::new();
         let mut recipients_bcc = Vec::new();
+        // inbuxa: past MAX_HEADER_RECIPIENTS an address is kept only when it's
+        // one of the envelope's, each once, so that those aren't taken as missing
+        // from the headers
+        let mut num_recipients = 0;
+        let mut env_recipients = input
+            .env_rcpt_orig_to
+            .iter()
+            .map(|rcpt| rcpt.to_lowercase())
+            .collect::<AHashSet<_>>();
         let mut found_spam_status = false;
 
         for header in input.message.headers() {
@@ -51,6 +63,14 @@ impl SpamFilterInit for Server {
                 HeaderName::To | HeaderName::Cc | HeaderName::Bcc => {
                     if let Some(addrs) = header.value().as_address() {
                         for addr in addrs.iter() {
+                            num_recipients += 1;
+                            if num_recipients > MAX_HEADER_RECIPIENTS
+                                && !addr
+                                    .address()
+                                    .is_some_and(|a| env_recipients.remove(&a.to_lowercase()))
+                            {
+                                continue;
+                            }
                             let rcpt = Recipient {
                                 email: Email::new(addr.address().unwrap_or_default()),
                                 name: addr.name().and_then(|s| {

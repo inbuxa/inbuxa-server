@@ -7,7 +7,8 @@
  */
 
 use crate::{
-    Recipient, SpamFilterContext, SpamFilterInput, SpamFilterOutput, SpamFilterResult, TextPart,
+    Email, Recipient, SpamFilterContext, SpamFilterInput, SpamFilterOutput, SpamFilterResult,
+    TextPart,
 };
 use common::{Server, config::mailstore::spamfilter::Location};
 use mail_parser::{Header, parsers::MessageStream};
@@ -15,6 +16,8 @@ use std::{
     borrow::Cow,
     hash::{Hash, Hasher},
 };
+
+use store::ahash::{AHashMap, AHashSet};
 
 pub mod classifier;
 pub mod date;
@@ -52,7 +55,69 @@ impl SpamFilterInput<'_> {
     }
 }
 
+// inbuxa: how many domains one check of a message looks up as local or trusted
+const MAX_TRUST_LOOKUPS: usize = 50;
+
+// inbuxa: whether domains are local or trusted: each looked up once, and no more
+// than MAX_TRUST_LOOKUPS of them. A message can name tens of thousands, and its
+// sender waits for the answer meanwhile.
+pub(crate) struct DomainTrust<'x> {
+    server: &'x Server,
+    span_id: u64,
+    known: AHashMap<String, bool>,
+}
+
+impl<'x> DomainTrust<'x> {
+    pub fn new(server: &'x Server, span_id: u64) -> Self {
+        Self {
+            server,
+            span_id,
+            known: AHashMap::new(),
+        }
+    }
+
+    /// `None` when the limit was reached before this domain was looked up.
+    pub async fn is_trusted(&mut self, domain: &str) -> Option<bool> {
+        if let Some(trusted) = self.known.get(domain) {
+            return Some(*trusted);
+        }
+        if self.known.len() >= MAX_TRUST_LOOKUPS {
+            return None;
+        }
+        let trusted = is_trusted_domain(self.server, domain, self.span_id).await;
+        self.known.insert(domain.to_string(), trusted);
+        Some(trusted)
+    }
+}
+
+impl SpamFilterInput<'_> {
+    // inbuxa: as sets, asked once for each of up to 65,535 parts
+    pub fn body_parts(&self) -> AHashSet<u32> {
+        self.message
+            .text_body
+            .iter()
+            .chain(self.message.html_body.iter())
+            .copied()
+            .collect()
+    }
+
+    pub fn attachment_parts(&self) -> AHashSet<u32> {
+        self.message.attachments.iter().copied().collect()
+    }
+}
+
 impl SpamFilterOutput<'_> {
+    // inbuxa: compared with every address and link of the message
+    pub fn recipient_addresses(&self) -> AHashSet<&Email> {
+        self.all_recipients().map(|rcpt| &rcpt.email).collect()
+    }
+
+    pub fn recipient_domains(&self) -> AHashSet<&str> {
+        self.all_recipients()
+            .map(|rcpt| rcpt.email.domain_part.sld_or_default())
+            .collect()
+    }
+
     pub fn all_recipients(&self) -> impl Iterator<Item = &Recipient> {
         self.recipients_to
             .iter()

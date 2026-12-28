@@ -29,6 +29,7 @@ use mail_parser::{HeaderName, MessageParser};
 use std::future::Future;
 use types::{
     acl::Acl,
+    blob_hash::BlobHash,
     id::Id,
     keyword::Keyword,
     type_state::{DataType, StateChange},
@@ -161,6 +162,12 @@ impl EmailImport for Server {
                 }
             };
 
+            // inbuxa: the stored blob is used again only when it is this message
+            // and nothing else. A delivered message is read with the headers
+            // added on delivery, and one attached to another is part of its
+            // blob: where its text and attachments are would be off
+            let is_whole_blob = BlobHash::generate(&raw_message) == blob_id.hash;
+
             // Import message
             let parsed = MessageParser::new().parse(&raw_message);
             let is_valid_message = parsed.as_ref().is_some_and(|message| {
@@ -181,7 +188,7 @@ impl EmailImport for Server {
                 .email_ingest(IngestEmail {
                     raw_message: &raw_message,
                     message: parsed,
-                    blob_hash: Some(&blob_id.hash),
+                    blob_hash: is_whole_blob.then_some(&blob_id.hash),
                     access_token: import_access_token.as_ref().unwrap_or(access_token),
                     source: IngestSource::Jmap {
                         train_classifier: email

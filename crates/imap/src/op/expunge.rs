@@ -9,10 +9,10 @@
 use super::{ImapContext, MAX_WRITE_RETRIES, ToModSeq};
 use crate::core::{ImapId, SavedSearch, SelectedMailbox, Session, SessionData};
 use ahash::AHashMap;
-use common::{network::SessionStream, storage::index::ObjectIndexBuilder};
+use common::network::SessionStream;
 use email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess},
-    message::{delete::EmailDeletion, metadata::MessageData},
+    message::delete::EmailDeletion,
 };
 use imap_proto::{
     Command, ResponseCode, ResponseType, StatusResponse,
@@ -20,21 +20,14 @@ use imap_proto::{
     receiver::{Request, Token},
 };
 use rand::RngExt;
-use registry::schema::{
-    enums::{IndexDocumentType, Permission},
-    structs::{Task, TaskIndexDocument, TaskStatus},
-};
+use registry::schema::enums::Permission;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
 use store::{roaring::RoaringBitmap, write::BatchBuilder};
 use trc::AddContext;
-use types::{
-    acl::Acl,
-    collection::{Collection, VanishedCollection},
-    keyword::Keyword,
-};
+use types::{acl::Acl, keyword::Keyword};
 
 impl<T: SessionStream> Session<T> {
     pub async fn handle_expunge(
@@ -258,93 +251,14 @@ impl<T: SessionStream> SessionData<T> {
         deleted_ids: &RoaringBitmap,
         batch: &mut BatchBuilder,
     ) -> trc::Result<(RoaringBitmap, RoaringBitmap)> {
-        batch
-            .with_account_id(account_id)
-            .with_collection(Collection::Email);
-
-        let mut fully_deleted = RoaringBitmap::new();
-        let mut thread_ids = RoaringBitmap::new();
-        // inbuxa: UD-1, UD-6a, LH-4: how this account's deletions are kept
-        let keeping = self.server.keeping(account_id).await?;
         self.server
-            .archives(
+            .emails_untag_or_delete(
                 account_id,
-                Collection::Email,
+                self.access_token.account_tenant_ids(),
+                mailbox_id,
                 deleted_ids,
-                |document_id, data_| {
-                    let metadata = data_
-                        .to_unarchived::<MessageData>()
-                        .caused_by(trc::location!())?;
-
-                    if let Some(message_uid) = metadata.inner.message_uid(mailbox_id) {
-                        // Add vanished items
-                        batch.with_document(document_id);
-                        batch.log_vanished_item(
-                            VanishedCollection::Email,
-                            (mailbox_id, message_uid),
-                        );
-
-                        if metadata.inner.mailboxes.len() == 1 {
-                            // Delete message
-                            fully_deleted.insert(document_id);
-                            thread_ids.insert(metadata.inner.thread_id.to_native());
-                            // inbuxa: UD-1, UD-4: a deleted message is noted for archiving
-                            if keeping.keeps_anything() {
-                                inbuxa_features::undelete::email::note(
-                                    batch,
-                                    &keeping,
-                                    account_id,
-                                    document_id,
-                                    metadata.inner.size.to_native() as u64,
-                                    metadata
-                                        .inner
-                                        .mailboxes
-                                        .iter()
-                                        .map(|m| m.mailbox_id.to_native())
-                                        .collect(),
-                                    inbuxa_features::undelete::email::keywords_to_keep(
-                                        metadata.inner.keywords.iter().map(|k| k.to_string()),
-                                    ),
-                                )?;
-                            }
-                            batch
-                                .custom(
-                                    ObjectIndexBuilder::<_, ()>::new()
-                                        .with_changed_by(self.access_token.account_tenant_ids())
-                                        .with_current(metadata),
-                                )
-                                .caused_by(trc::location!())?
-                                .schedule_task(Task::UnindexDocument(TaskIndexDocument {
-                                    account_id: account_id.into(),
-                                    document_id: document_id.into(),
-                                    document_type: IndexDocumentType::Email,
-                                    status: TaskStatus::now(),
-                                }))
-                                .commit_point();
-                        } else {
-                            // Untag message from this mailbox and remove Deleted flag
-                            let mut new_metadata = metadata.inner.to_builder();
-                            new_metadata.remove_mailbox(mailbox_id);
-                            new_metadata.remove_keyword(&Keyword::Deleted);
-
-                            // Write changes
-                            batch
-                                .custom(
-                                    ObjectIndexBuilder::new()
-                                        .with_current(metadata)
-                                        .with_changes(new_metadata.seal()),
-                                )
-                                .caused_by(trc::location!())?
-                                .commit_point();
-                        }
-                    }
-
-                    Ok(true)
-                },
+                batch,
             )
             .await
-            .caused_by(trc::location!())?;
-
-        Ok((fully_deleted, thread_ids))
     }
 }

@@ -195,7 +195,13 @@ pub fn fn_rsplit<'x>(_: &'x Context<'x>, v: Vec<Variable>) -> Variable {
 pub fn fn_split_n<'x>(_: &'x Context<'x>, v: Vec<Variable>) -> Variable {
     let value = v[0].to_string();
     let arg = v[1].to_string();
-    let num = v[2].to_integer() as usize;
+    // inbuxa: an empty separator is found at the start of what's left, every
+    // time, so it cuts nothing instead of `num` times
+    let num = if arg.is_empty() {
+        0
+    } else {
+        v[2].to_integer() as usize
+    };
     let mut result = Vec::new();
 
     let mut s = value.as_ref();
@@ -314,4 +320,44 @@ pub fn fn_detect_language<'x>(_: &'x Context<'x>, v: Vec<Variable>) -> Variable 
 
 pub fn fn_html_to_text<'x>(_: &'x Context<'x>, v: Vec<Variable>) -> Variable {
     html_to_text(v[0].to_string().as_ref()).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::scripts::functions::register_functions_untrusted;
+    use sieve::{Compiler, Input, Runtime, compiler::grammar::Capability};
+
+    #[test]
+    fn split_n_with_an_empty_separator_ends() {
+        for (call, expected) in [
+            ("split_n('a,b,c', ',', 1)[1]", "b,c"),
+            ("split_n('a,b,c', ',', 5)[2]", "c"),
+            ("split_n('a,b,c', '', 9000000000000000)[0]", "a,b,c"),
+        ] {
+            let mut functions = register_functions_untrusted();
+            let script = Compiler::new()
+                .register_functions(&mut functions)
+                .compile(
+                    format!(
+                        "require [\"variables\", \"reject\", \"vnd.inbuxa.expressions\"];\n\
+                         let \"x\" \"{call}\";\nreject \"${{x}}\";\n"
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            let runtime = Runtime::new()
+                .with_functions(&mut functions)
+                .with_capability(Capability::Expressions);
+            let mut instance = runtime.filter(b"From: a@example.org\r\n\r\nTest\r\n");
+            let mut input = Input::script("test", script);
+            let mut rejected = None;
+            while let Some(event) = instance.run(input) {
+                if let sieve::Event::Reject { reason, .. } = event.unwrap() {
+                    rejected = Some(reason);
+                }
+                input = Input::True;
+            }
+            assert_eq!(rejected.as_deref(), Some(expected), "{call}");
+        }
+    }
 }

@@ -43,7 +43,9 @@ impl FsStore {
         let blob_path = self.build_path(key);
         let blob_size = match fs::metadata(&blob_path).await {
             Ok(m) => m.len() as usize,
-            Err(_) => return Ok(None),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            // inbuxa: tried again, not taken as a blob that isn't there
+            Err(err) => return Err(into_error(err)),
         };
         let mut blob = File::open(&blob_path).await.map_err(into_error)?;
 
@@ -88,7 +90,14 @@ impl FsStore {
                 let mut blob_file = File::create(&temp_path).await?;
                 blob_file.write_all(data).await?;
                 blob_file.flush().await?;
-                fs::rename(&temp_path, &blob_path).await
+                // inbuxa: on the disk, its name too, before the message is
+                // acknowledged: a power cut could leave it empty
+                blob_file.sync_all().await?;
+                fs::rename(&temp_path, &blob_path).await?;
+                File::open(blob_path.parent().unwrap())
+                    .await?
+                    .sync_all()
+                    .await
             }
             .await;
             if let Err(err) = written {

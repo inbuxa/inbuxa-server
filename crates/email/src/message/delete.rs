@@ -8,7 +8,8 @@
 
 use super::metadata::MessageData;
 use crate::cache::{MessageCacheFetch, email::MessageCacheAccess};
-use common::{Server, storage::index::ObjectIndexBuilder};
+use crate::mailbox::{JUNK_ID, TRASH_ID};
+use common::{Server, auth::AccountTenantIds, storage::index::ObjectIndexBuilder};
 use groupware::calendar::storage::ItipAutoExpunge;
 use registry::schema::enums::IndexDocumentType;
 use registry::schema::structs::{Task, TaskIndexDocument, TaskStatus};
@@ -23,6 +24,7 @@ use store::{
 use trc::AddContext;
 use types::collection::{Collection, SyncCollection, VanishedCollection};
 use types::field::{EmailField, EmailSubmissionField};
+use types::keyword::Keyword;
 
 pub trait EmailDeletion: Sync + Send {
     fn emails_delete(
@@ -32,6 +34,15 @@ pub trait EmailDeletion: Sync + Send {
         batch: &mut BatchBuilder,
         document_ids: RoaringBitmap,
     ) -> impl Future<Output = trc::Result<RoaringBitmap>> + Send;
+
+    fn emails_untag_or_delete(
+        &self,
+        account_id: u32,
+        changed_by: AccountTenantIds,
+        mailbox_id: u32,
+        deleted_ids: &RoaringBitmap,
+        batch: &mut BatchBuilder,
+    ) -> impl Future<Output = trc::Result<(RoaringBitmap, RoaringBitmap)>> + Send;
 
     fn purge_account(&self, account_id: u32) -> impl Future<Output = trc::Result<()>> + Send;
 
@@ -142,6 +153,102 @@ impl EmailDeletion for Server {
         Ok(not_destroyed)
     }
 
+    /// Takes messages out of a mailbox; one that is in no other is deleted.
+    /// Returns those and their threads.
+    async fn emails_untag_or_delete(
+        &self,
+        account_id: u32,
+        changed_by: AccountTenantIds,
+        mailbox_id: u32,
+        deleted_ids: &RoaringBitmap,
+        batch: &mut BatchBuilder,
+    ) -> trc::Result<(RoaringBitmap, RoaringBitmap)> {
+        batch
+            .with_account_id(account_id)
+            .with_collection(Collection::Email);
+
+        let mut fully_deleted = RoaringBitmap::new();
+        let mut thread_ids = RoaringBitmap::new();
+        // inbuxa: UD-1, UD-6a, LH-4: how this account's deletions are kept
+        let keeping = self.keeping(account_id).await?;
+        self.archives(
+            account_id,
+            Collection::Email,
+            deleted_ids,
+            |document_id, data_| {
+                let metadata = data_
+                    .to_unarchived::<MessageData>()
+                    .caused_by(trc::location!())?;
+
+                if let Some(message_uid) = metadata.inner.message_uid(mailbox_id) {
+                    // Add vanished items
+                    batch.with_document(document_id);
+                    batch.log_vanished_item(VanishedCollection::Email, (mailbox_id, message_uid));
+
+                    if metadata.inner.mailboxes.len() == 1 {
+                        // Delete message
+                        fully_deleted.insert(document_id);
+                        thread_ids.insert(metadata.inner.thread_id.to_native());
+                        // inbuxa: UD-1, UD-4: a deleted message is noted for archiving
+                        if keeping.keeps_anything() {
+                            inbuxa_features::undelete::email::note(
+                                batch,
+                                &keeping,
+                                account_id,
+                                document_id,
+                                metadata.inner.size.to_native() as u64,
+                                metadata
+                                    .inner
+                                    .mailboxes
+                                    .iter()
+                                    .map(|m| m.mailbox_id.to_native())
+                                    .collect(),
+                                inbuxa_features::undelete::email::keywords_to_keep(
+                                    metadata.inner.keywords.iter().map(|k| k.to_string()),
+                                ),
+                            )?;
+                        }
+                        batch
+                            .custom(
+                                ObjectIndexBuilder::<_, ()>::new()
+                                    .with_changed_by(changed_by)
+                                    .with_current(metadata),
+                            )
+                            .caused_by(trc::location!())?
+                            .schedule_task(Task::UnindexDocument(TaskIndexDocument {
+                                account_id: account_id.into(),
+                                document_id: document_id.into(),
+                                document_type: IndexDocumentType::Email,
+                                status: TaskStatus::now(),
+                            }))
+                            .commit_point();
+                    } else {
+                        // Untag message from this mailbox and remove Deleted flag
+                        let mut new_metadata = metadata.inner.to_builder();
+                        new_metadata.remove_mailbox(mailbox_id);
+                        new_metadata.remove_keyword(&Keyword::Deleted);
+
+                        // Write changes
+                        batch
+                            .custom(
+                                ObjectIndexBuilder::new()
+                                    .with_current(metadata)
+                                    .with_changes(new_metadata.seal()),
+                            )
+                            .caused_by(trc::location!())?
+                            .commit_point();
+                    }
+                }
+
+                Ok(true)
+            },
+        )
+        .await
+        .caused_by(trc::location!())?;
+
+        Ok((fully_deleted, thread_ids))
+    }
+
     async fn log_emptied_threads(
         &self,
         account_id: u32,
@@ -238,6 +345,28 @@ impl EmailDeletion for Server {
             .await
             .caused_by(trc::location!())?;
 
+        // inbuxa: a message that is also in another folder stays. A copy within
+        // an account is the same message in two folders, so one copied to Trash
+        // or Junk would take the original with it
+        if !destroy_ids.is_empty() {
+            let cache = self
+                .get_cached_messages(account_id)
+                .await
+                .caused_by(trc::location!())?;
+            destroy_ids -= cache
+                .emails
+                .items
+                .iter()
+                .filter(|message| {
+                    message
+                        .mailboxes
+                        .iter()
+                        .any(|m| ![TRASH_ID, JUNK_ID].contains(&m.mailbox_id))
+                })
+                .map(|message| message.document_id)
+                .collect::<RoaringBitmap>();
+        }
+
         if destroy_ids.is_empty() {
             return Ok(());
         }
@@ -281,7 +410,7 @@ impl EmailDeletion for Server {
                     },
                     ValueKey {
                         account_id,
-                        collection: Collection::Email.into(),
+                        collection: Collection::EmailSubmission.into(),
                         document_id: u32::MAX,
                         class: ValueClass::IndexProperty(IndexPropertyClass::Integer {
                             property: EmailSubmissionField::Metadata.into(),

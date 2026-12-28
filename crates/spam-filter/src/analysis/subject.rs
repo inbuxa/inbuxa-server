@@ -99,6 +99,8 @@ impl SpamFilterAnalyzeSubject for Server {
             ctx.result.add_tag("SUBJ_ALL_CAPS");
         }
 
+        let recipients = ctx.output.recipient_addresses();
+        let recipient_domains = ctx.output.recipient_domains();
         for token in &ctx.output.subject_tokens {
             match token {
                 TokenType::Url(url) => {
@@ -107,42 +109,25 @@ impl SpamFilterAnalyzeSubject for Server {
 
                     if let Some(url_parsed) = &url.url_parsed {
                         let host = url_parsed.host.sld_or_default();
-                        for rcpt in ctx.output.all_recipients() {
-                            if rcpt.email.domain_part.sld_or_default() == host {
-                                ctx.result.add_tag("RCPT_DOMAIN_IN_SUBJECT");
-                                break;
-                            }
+                        if recipient_domains.contains(host) {
+                            ctx.result.add_tag("RCPT_DOMAIN_IN_SUBJECT");
                         }
                     }
                 }
                 TokenType::UrlNoScheme(url) => {
                     if let Some(url_parsed) = &url.url_parsed {
                         let host = url_parsed.host.sld_or_default();
-                        for rcpt in ctx.output.all_recipients() {
-                            if rcpt.email.domain_part.sld_or_default() == host {
-                                ctx.result.add_tag("RCPT_DOMAIN_IN_SUBJECT");
-                                break;
-                            }
+                        if recipient_domains.contains(host) {
+                            ctx.result.add_tag("RCPT_DOMAIN_IN_SUBJECT");
                         }
                     }
                 }
                 TokenType::Email(email) => {
                     // Subject contains recipient
-                    if ctx.output.env_to_orig_addr.contains(email)
-                        || ctx.output.all_recipients().any(|r| &r.email == email)
-                    {
+                    if ctx.output.env_to_orig_addr.contains(email) || recipients.contains(email) {
                         ctx.result.add_tag("RCPT_IN_SUBJECT");
-                    } else {
-                        let host = email.domain_part.sld_or_default();
-                        for rcpt in ctx.output.all_recipients() {
-                            if &rcpt.email == email {
-                                ctx.result.add_tag("RCPT_IN_SUBJECT");
-                                break;
-                            } else if rcpt.email.domain_part.sld_or_default() == host {
-                                ctx.result.add_tag("RCPT_DOMAIN_IN_SUBJECT");
-                                break;
-                            }
-                        }
+                    } else if recipient_domains.contains(email.domain_part.sld_or_default()) {
+                        ctx.result.add_tag("RCPT_DOMAIN_IN_SUBJECT");
                     }
                 }
                 _ => {}

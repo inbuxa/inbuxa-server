@@ -6,9 +6,9 @@
  * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
+use crate::analysis::DomainTrust;
 use crate::analysis::domain::SpamFilterAnalyzeDomain;
 use crate::analysis::init::SpamFilterInit;
-use crate::analysis::is_trusted_domain;
 use crate::analysis::url::SpamFilterAnalyzeUrl;
 use crate::modules::html::{A, ALT, HREF, HtmlToken, IMG, SRC, TITLE};
 use crate::{Email, SpamFilterContext, TextPart};
@@ -726,6 +726,9 @@ impl SpamClassifier for Server {
         }
 
         // Add Email addresses
+        // inbuxa: a limited number of domains is looked up, each once, and names
+        // past that are left out. Each kind has a limit of its own
+        let mut trust = DomainTrust::new(self, ctx.input.span_id);
         for email in &ctx.output.emails {
             let is_sender = match &email.location {
                 Location::HeaderReplyTo | Location::HeaderDnt => true,
@@ -737,21 +740,20 @@ impl SpamClassifier for Server {
             };
 
             if is_sender
-                || !is_trusted_domain(
-                    self,
-                    email.element.email.domain_part.sld_or_default(),
-                    ctx.input.span_id,
-                )
-                .await
+                || trust
+                    .is_trusted(email.element.email.domain_part.sld_or_default())
+                    .await
+                    == Some(false)
             {
                 tokens.insert_email(&email.element.email, is_sender);
             }
         }
 
         // Add URLs
+        let mut trust = DomainTrust::new(self, ctx.input.span_id);
         for url in &ctx.output.urls {
             if let Some(url) = &url.element.url_parsed
-                && !is_trusted_domain(self, url.host.sld_or_default(), ctx.input.span_id).await
+                && trust.is_trusted(url.host.sld_or_default()).await == Some(false)
             {
                 if let Some(host) = &url.host.sld {
                     tokens.insert(Token::Url { value: host.into() });
@@ -782,6 +784,7 @@ impl SpamClassifier for Server {
         }
 
         // Add hostnames
+        let mut trust = DomainTrust::new(self, ctx.input.span_id);
         for domain in &ctx.output.domains {
             if matches!(
                 domain.location,
@@ -790,7 +793,7 @@ impl SpamClassifier for Server {
                 let host = Hostname::new(&domain.element);
                 let host_sld = host.sld_or_default();
 
-                if !is_trusted_domain(self, host_sld, ctx.input.span_id).await {
+                if trust.is_trusted(host_sld).await == Some(false) {
                     if !host_sld.is_empty() && host_sld != host.fqdn {
                         tokens.insert(Token::Hostname {
                             value: host_sld.to_string().into(),
@@ -857,12 +860,11 @@ impl SpamClassifier for Server {
         }
 
         // Tokenize the subject
+        // inbuxa: with one stemmer, as a new one reads the whole Subject to find
+        // its language
+        let subject_stemmer = WordStemTokenizer::new(&ctx.output.subject_thread_lc);
         for token in &ctx.output.subject_tokens {
-            tokens.insert_type(
-                &WordStemTokenizer::new(&ctx.output.subject_thread_lc),
-                token,
-                false,
-            );
+            tokens.insert_type(&subject_stemmer, token, false);
         }
 
         // Tokenize the text parts
@@ -873,13 +875,11 @@ impl SpamClassifier for Server {
             .first()
             .or_else(|| ctx.input.message.text_body.first())
             .map(|idx| *idx as usize);
+        let body_parts = ctx.input.body_parts();
         let mut alt_tokens = Tokens::default();
         for (idx, part) in ctx.output.text_parts.iter().enumerate() {
             let is_body = Some(idx) == body_idx;
-            if is_body
-                || (!ctx.input.message.text_body.contains(&(idx as u32))
-                    && !ctx.input.message.html_body.contains(&(idx as u32)))
-            {
+            if is_body || !body_parts.contains(&(idx as u32)) {
                 tokens.insert_text_part(part, is_body);
             } else {
                 alt_tokens.insert_text_part(part, false);

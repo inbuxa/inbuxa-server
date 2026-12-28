@@ -99,6 +99,9 @@ pub struct Account {
     pub account_id: u32,
     pub prefix: Option<String>,
     pub mailbox_names: BTreeMap<String, u32>,
+    /// inbuxa: the folders whose name leads to another one, by their own id: with
+    /// a renamed "Sent Items", a new folder of that name opens the renamed one
+    pub hidden_mailboxes: AHashMap<String, u32>,
     pub mailbox_state: AHashMap<u32, Mailbox>,
     pub last_change_id: u64,
 }
