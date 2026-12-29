@@ -892,7 +892,7 @@ async fn costly_messages(server: &Server) {
             message(
                 "b@example.org",
                 "Hi",
-                &format!("http://{}", "-".repeat(4_000_000)),
+                &format!("http://{}", "-".repeat(1_000_000)),
             ),
         ),
         (

@@ -168,7 +168,8 @@ pub async fn test(test: &mut TestServer) {
     let (_, user) = messages(&stub.last().1);
     assert!(user.contains("Tag DMARC_POLICY_REJECT"), "{user}");
     assert!(
-        !user.contains("99"),
+        // With its decimals: the random marker can hold "99" too
+        !user.contains("99.0"),
         "the console's score isn't trusted: {user}"
     );
 

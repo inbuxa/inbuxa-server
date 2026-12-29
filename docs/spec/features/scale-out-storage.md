@@ -567,10 +567,11 @@ Decision).
   Test 11 uses one server and a second replicated store with its own
   marks, rather than two whole nodes.
 - **Settled from the code, not a change of intent:**
-  - The FileSystem backend reports any unreadable file as missing, so a
-    FileSystem member that can't be read looks like a miss (ST-17's search
-    of the other members), not ST-21's error. Its blobs still aren't
-    returned, and writes homed on it fail.
+  - A FileSystem member whose directory is gone, or isn't a directory, looks
+    like a miss (ST-17's search of the other members), not ST-21's error. Its
+    blobs still aren't returned, and writes homed on it fail. Any other
+    failure to read it, such as a refused permission or a disk error, is
+    ST-21's error.
   - Member lists are recorded under the fork's own keys (`_` subspace,
     `Sb` for the blob store, `Sm` for the in-memory store, `Sl` and the
     namespace for a lookup store). An in-memory list that differs is
