@@ -15,6 +15,60 @@ https://github.com/inbuxa/inbuxa-server/security/advisories.
 Every version PR adds that version's entry here. CI refuses a version this
 file has no entry for (`tools/release/version.py --changelog`).
 
+## [27.1-rc.74] - 2026-12-29
+
+27.1-rc.73 with fixes for messages that kept the server busy, for mail that
+could be lost, and for access that outlasted its end. Upgrading is
+recommended for everybody.
+
+### Fixed
+- Spam filter: one message made for it, with very long addresses, a very long
+  subject or link, or very many recipients, domains or parts, could keep the
+  server busy for minutes. What one message may cost is limited now.
+- Mail rules that add text to the subject, and the website contact form: a line
+  break in what somebody else wrote could add headers to the message.
+- Sieve: one line of a script could use up the server's memory. A script's
+  forwards and replies go out once the message itself is filed, so a full
+  mailbox no longer repeats them, and a script that can't be read no longer
+  costs the message. A forwarded bounce no longer loops.
+- Mail that could be lost: a message also kept in another folder, when Trash
+  was cleaned up or it was deleted over POP3; the folder "Sent Items" and
+  others named as a default one, when an IMAP client deleted or renamed a
+  folder of the same name; a message stored again while its old copy was
+  being purged; mail held for review, when the store failed as it was
+  released; and new mail on the file system store after a power cut.
+- Moving mail to another blob store: an old store that can't be read is an
+  error to try again, not a missing message.
+- inbuxa Relay: with a full disk, a message that was delivered was sent again
+  and again. A server that takes a message and doesn't answer isn't followed
+  by the next one in the same attempt.
+- JMAP: the size of one answer and the work of one request are limited. An id
+  asked for twice is answered once.
+- Legal hold: a group's own mailbox is held as a person's is, also when the
+  group is deleted.
+- Rights that are taken away end at once, also when a request that changed
+  several things failed part way. A folder shared with a group reaches its
+  members at once, and no longer sharing it does too.
+- Shared folders: whoever a folder is shared with hears that a message in it was
+  deleted or moved away. A share with an account deleted since no longer
+  stops other changes to the folder's shares.
+- Deleted accounts: a restore that fails half way leaves the account in the
+  list. Destroying one for good takes every permission it had.
+- An account's encryption key that is changed is used at once, not after a
+  restart.
+- The ban for unknown recipients, off by default, counts by the sender's address
+  only. Anybody could get another server banned before.
+- "Explain this" explains the queue, the log and traces only to administrators
+  who may open them. Exported CSV files hold no formulas. A long list of
+  phone numbers no longer holds up the check of outgoing mail.
+
+### Before you upgrade
+- 27.1-rc.73 to 27.1-rc.74 rolls like any update, with no store layout
+  step.
+- Records of sent messages (JMAP EmailSubmission) are now removed after the time
+  set for them, three days by default. They were kept before. The messages
+  themselves aren't touched.
+
 ## [27.1-rc.73] - 2026-12-24
 
 27.1-rc.72 with limits on the regular expressions in Sieve scripts, the same
