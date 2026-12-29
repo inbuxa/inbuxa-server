@@ -152,6 +152,12 @@ impl CacheInvalidationBuilder {
                 }
             }
 
+            // inbuxa: an account's cache holds the key its mail is encrypted with
+            (ObjectInner::PublicKey(current), ObjectInner::PublicKey(new)) => {
+                self.invalidate(CacheInvalidation::Account(current.account_id.document_id()));
+                self.invalidate(CacheInvalidation::Account(new.account_id.document_id()));
+            }
+
             (ObjectInner::DkimSignature(current), ObjectInner::DkimSignature(new)) => {
                 let current_domain_id = current.domain_id().document_id();
                 let new_domain_id = new.domain_id().document_id();
@@ -310,7 +316,13 @@ impl Server {
                     let linked_objects = self
                         .registry()
                         .linked_objects(ObjectId::new(ObjectType::Role, role_id.into()))
-                        .await?;
+                        .await
+                        .unwrap_or_else(|err| {
+                            // inbuxa: who holds it isn't known: everybody's go
+                            trc::error!(err.caused_by(trc::location!()));
+                            changes.insert(CacheInvalidation::AllAccessTokens);
+                            Vec::new()
+                        });
                     // inbuxa: MT-16: a role a tenant holds sets its ceiling
                     for tenant_id in inbuxa_features::tenancy::members::tenants_using_role(
                         self.registry(),
@@ -416,7 +428,19 @@ impl Server {
         let cache = &self.inner.cache;
         let mut negative_emails: AHashSet<(u32, u32)> = AHashSet::new();
 
-        for change in changes {
+        // inbuxa: access tokens go last: one built in between, from a role or
+        // tenant still cached here, would keep the old rights
+        let is_token = |change: &&CacheInvalidation| {
+            matches!(
+                change,
+                CacheInvalidation::AccessToken(_) | CacheInvalidation::AllAccessTokens
+            )
+        };
+        for change in changes
+            .iter()
+            .filter(|change| !is_token(change))
+            .chain(changes.iter().filter(is_token))
+        {
             match change {
                 CacheInvalidation::AccessToken(id) => {
                     cache.access_tokens.remove(id);

@@ -11,6 +11,7 @@ use crate::{
     DavError, DavErrorCondition, DavResourceName, common::uri::DavUriResource,
     principal::propfind::PrincipalPropFind,
 };
+use common::sharing::acl::changed_grantees;
 use common::{DavResources, Server, auth::AccessToken, sharing::EffectiveAcl};
 use dav_proto::{
     RequestHeaders,
@@ -199,11 +200,10 @@ impl DavAclHandler for Server {
         }
 
         if grants.len() != acls.len() || acls.iter().zip(grants.iter()).any(|(a, b)| a != b) {
-            // Refresh ACLs
-            self.refresh_archived_acls(&grants, acls)
-                .await
-                .caused_by(trc::location!())?;
-
+            let grantees = changed_grantees(
+                &grants,
+                &acls.iter().map(AclGrant::from).collect::<Vec<_>>(),
+            );
             let mut batch = BatchBuilder::new();
             match container {
                 ArchivedResource::Calendar(calendar) => {
@@ -255,6 +255,10 @@ impl DavAclHandler for Server {
             }
 
             self.commit_batch(batch).await.caused_by(trc::location!())?;
+            // inbuxa: once it's saved
+            self.refresh_grantees(grantees)
+                .await
+                .caused_by(trc::location!())?;
         }
 
         Ok(HttpResponse::new(StatusCode::OK))

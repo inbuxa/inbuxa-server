@@ -8,7 +8,7 @@
 
 use crate::{
     KV_RATE_LIMIT_AUTH, KV_RATE_LIMIT_AUTH_LOGIN, KV_RATE_LIMIT_LOITER, KV_RATE_LIMIT_RCPT,
-    KV_RATE_LIMIT_RCPT_ADDRESS, KV_RATE_LIMIT_SCAN, Server,
+    KV_RATE_LIMIT_SCAN, Server,
     ipc::{BroadcastEvent, RegistryChange},
     network::{IPV6_PREFIX_MASK, ip_ban_scope, ip_rate_key},
 };
@@ -220,19 +220,17 @@ impl Security {
 }
 
 impl Server {
-    pub async fn is_rcpt_fail2banned(&self, ip: IpAddr, rcpt: &str) -> trc::Result<bool> {
+    /// inbuxa: counts by the sender's address only. A count by recipient let
+    /// anybody use up an unknown address's, and the next server that wrote to
+    /// it was banned at its first try.
+    pub async fn is_rcpt_fail2banned(&self, ip: IpAddr) -> trc::Result<bool> {
         if let Some(rate) = &self.core.network.security.rcpt_fail_rate {
             let is_allowed = self.is_ip_allowed(ip)
                 || (self
                     .in_memory_store()
                     .is_rate_allowed(KV_RATE_LIMIT_RCPT, &ip_rate_key(&ip), rate, false)
                     .await?
-                    .is_none()
-                    && self
-                        .in_memory_store()
-                        .is_rate_allowed(KV_RATE_LIMIT_RCPT_ADDRESS, rcpt.as_bytes(), rate, false)
-                        .await?
-                        .is_none());
+                    .is_none());
 
             if !is_allowed {
                 return self

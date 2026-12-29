@@ -301,16 +301,7 @@ impl ChangesLookup for Server {
                 (is_container && change.is_container_change())
                     || (!is_container && change.is_item_change())
             })
-            .filter(|change| {
-                allowed_ids.as_ref().is_none_or(|allowed| {
-                    let id = if is_container {
-                        change.container_id()
-                    } else {
-                        change.item_id()
-                    };
-                    id.is_some_and(|id| allowed.contains(id as u32))
-                })
-            })
+            .filter_map(|change| visible_change(change, allowed_ids.as_ref()))
             .skip(items_sent)
             .peekable();
 
@@ -471,4 +462,55 @@ fn transmute_response<T: JmapObject>(
         destroyed: response.destroyed,
         updated_properties: None,
     })
+}
+
+/// inbuxa: a change as somebody a folder is shared with hears of it: `allowed`
+/// is what they may read now, `None` for the owner. What was deleted, or moved
+/// where they can't read it, is gone for them, and they hear so: without it
+/// their program shows it until it reads everything again. Its id is all they
+/// learn, also of what they never could read, since that isn't recorded.
+fn visible_change(change: Change, allowed: Option<&RoaringBitmap>) -> Option<Change> {
+    let Some(allowed) = allowed else {
+        return Some(change);
+    };
+    let reads = |id: u64| allowed.contains(id as u32);
+    match change {
+        Change::DeleteContainer(_) | Change::DeleteItem(_) => Some(change),
+        Change::UpdateContainer(id) if !reads(id) => Some(Change::DeleteContainer(id)),
+        Change::UpdateItem(id) if !reads(id) => Some(Change::DeleteItem(id)),
+        Change::InsertContainer(id)
+        | Change::InsertItem(id)
+        | Change::UpdateContainerProperty(id)
+            if !reads(id) =>
+        {
+            None
+        }
+        _ => Some(change),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visible_change;
+    use store::query::log::Change;
+    use store::roaring::RoaringBitmap;
+
+    #[test]
+    fn a_sharee_hears_what_is_gone() {
+        let allowed = RoaringBitmap::from_iter([1u32]);
+        let seen = |change: Change| visible_change(change, Some(&allowed));
+        assert_eq!(seen(Change::UpdateItem(1)), Some(Change::UpdateItem(1)));
+        assert_eq!(seen(Change::UpdateItem(2)), Some(Change::DeleteItem(2)));
+        assert_eq!(seen(Change::DeleteItem(2)), Some(Change::DeleteItem(2)));
+        assert_eq!(
+            seen(Change::UpdateContainer(2)),
+            Some(Change::DeleteContainer(2))
+        );
+        assert_eq!(seen(Change::InsertItem(2)), None);
+        assert_eq!(seen(Change::UpdateContainerProperty(2)), None);
+        assert_eq!(
+            visible_change(Change::InsertItem(2), None),
+            Some(Change::InsertItem(2))
+        );
+    }
 }

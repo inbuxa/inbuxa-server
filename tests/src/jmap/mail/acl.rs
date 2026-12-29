@@ -855,6 +855,73 @@ pub async fn test(test: &TestServer) {
             .await,
     );
 
+    // inbuxa: a folder shared with a group reaches its members at once, and so
+    // does the end of the share. John is signed in all along.
+    let using = &["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"];
+    let team_id = jane_client
+        .set_default_account_id(jane.id_string())
+        .mailbox_create("For sales", None::<String>, Role::None)
+        .await
+        .unwrap()
+        .take_id();
+    let jane_state = || async {
+        john.jmap_request(
+            using,
+            json!([["Email/get", {"accountId": jane.id_string(), "ids": []}, "0"]]),
+        )
+        .await
+        .0
+        .pointer("/methodResponses/0/1/state")
+        .cloned()
+    };
+    assert_eq!(jane_state().await, None, "John reads Jane's mail unshared");
+    jane_client
+        .mailbox_update_acl(&team_id, sales.id_string(), [ACL::ReadItems])
+        .await
+        .unwrap();
+    let message_id = jane_client
+        .email_import(
+            b"From: a@example.com\r\nSubject: For sales\r\n\r\nHello.\r\n".to_vec(),
+            [&team_id],
+            None::<Vec<&str>>,
+            None,
+        )
+        .await
+        .unwrap()
+        .take_id();
+    let state = jane_state()
+        .await
+        .expect("a folder shared with a group didn't reach its member");
+
+    // Moved where he can't read it, the message is gone for him
+    jane_client
+        .email_set_mailboxes(&message_id, [&trash_id])
+        .await
+        .unwrap();
+    let response = john
+        .jmap_request(
+            using,
+            json!([["Email/changes", {"accountId": jane.id_string(), "sinceState": state}, "0"]]),
+        )
+        .await;
+    assert_eq!(
+        response.0.pointer("/methodResponses/0/1/destroyed"),
+        Some(&json!([message_id])),
+        "the sharee wasn't told: {}",
+        response.0
+    );
+    jane_client.email_destroy(&message_id).await.unwrap();
+    jane_client
+        .mailbox_update_acl(&team_id, sales.id_string(), [])
+        .await
+        .unwrap();
+    assert_eq!(
+        jane_state().await,
+        None,
+        "John kept the rights of a share that ended"
+    );
+    jane_client.mailbox_destroy(&team_id, true).await.unwrap();
+
     // Remove John from the sales group
     admin
         .registry_update_object(

@@ -8,6 +8,7 @@
 
 use crate::api::acl::{JmapAcl, JmapRights};
 use crate::changes::state::JmapCacheState;
+use common::sharing::acl::changed_grantees;
 use common::{Server, auth::AccessToken, sharing::EffectiveAcl};
 use groupware::{
     DestroyArchive,
@@ -70,6 +71,7 @@ impl AddressBookSet for Server {
 
         // Process creates
         let mut batch = BatchBuilder::new();
+        let mut grantees = Vec::new(); // inbuxa: told once it's saved
         'create: for (id, object) in request.unwrap_create() {
             if is_shared {
                 response.not_created.append(
@@ -127,9 +129,7 @@ impl AddressBookSet for Server {
                     continue 'create;
                 }
 
-                self.refresh_acls(&address_book.acls, None)
-                    .await
-                    .caused_by(trc::location!())?;
+                grantees.extend(changed_grantees(&address_book.acls, &[]));
             }
 
             // Insert record
@@ -269,12 +269,15 @@ impl AddressBookSet for Server {
                     response.not_updated.append(id, err.into());
                     continue 'update;
                 }
-                self.refresh_archived_acls(
+                grantees.extend(changed_grantees(
                     &new_address_book.acls,
-                    address_book.inner.acls.as_slice(),
-                )
-                .await
-                .caused_by(trc::location!())?;
+                    &address_book
+                        .inner
+                        .acls
+                        .iter()
+                        .map(AclGrant::from)
+                        .collect::<Vec<_>>(),
+                ));
             }
 
             // Update record
@@ -472,6 +475,10 @@ impl AddressBookSet for Server {
             self.notify_task_queue();
             response.new_state = State::Exact(change_id).into();
         }
+
+        self.refresh_grantees(grantees)
+            .await
+            .caused_by(trc::location!())?;
 
         Ok(response)
     }

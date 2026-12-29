@@ -207,6 +207,30 @@ pub async fn keep(server: &Server, id: Id, account: &Account) -> trc::Result<Opt
     Ok(Some(others))
 }
 
+/// `keep`, for an account just deleted: if that fails, the account is put back.
+/// Without its kept record nobody could restore it, and no hold would name it.
+pub async fn keep_or_put_back(
+    server: &Server,
+    id: Id,
+    account: &Account,
+    object: &Object,
+) -> trc::Result<Option<Vec<u32>>> {
+    match keep(server, id, account).await {
+        Ok(kept) => Ok(kept),
+        Err(err) => {
+            server
+                .registry()
+                .write(RegistryWrite::Insert {
+                    object,
+                    id: Some(id),
+                })
+                .await
+                .caused_by(trc::location!())?;
+            Err(err)
+        }
+    }
+}
+
 /// Who may see or act on a kept account: server administrators, and tenant
 /// administrators for their own tenant's (MT-1).
 fn may_reach(access_token: &AccessToken, kept: &KeptAccount, permission: Permission) -> bool {
@@ -364,6 +388,21 @@ pub async fn set(
                 );
             }
             Some(kept) if may_reach(access_token, &kept, Permission::SysAccountDestroy) => {
+                // As for a live account: only holding every permission it has
+                if let Some(ObjectInner::Account(account)) = PickledStream::new(&kept.record)
+                    .and_then(|mut stream| ObjectInner::unpickle(ObjectType::Account, &mut stream))
+                    && server
+                        .can_set_permissions(access_token, &account)
+                        .await?
+                        .is_err()
+                {
+                    response.not_destroyed.append(
+                        id,
+                        SetError::forbidden()
+                            .with_description("This account holds permissions you don't have."),
+                    );
+                    continue;
+                }
                 destroy_now(server, id, &kept).await?;
                 response.destroyed.push(id);
             }
@@ -492,10 +531,21 @@ async fn restore_checked(
         return Ok(Err(failed(err)));
     }
 
-    // Its addresses are free for it alone
-    let mut batch = BatchBuilder::new();
-    data::clear_kept_account(&mut batch, account_id, &kept);
+    // Its destruction is off first, and its kept record goes last: whatever
+    // fails in between, the account is still listed and can be restored again
     let data = &server.core.storage.data;
+    let task_key = ValueClass::TaskQueue(TaskQueueClass::Task { id: kept.task_id });
+    let destruction = data
+        .get_value::<Task>(store::ValueKey::from(task_key.clone()))
+        .await
+        .caused_by(trc::location!())?;
+    let mut batch = BatchBuilder::new();
+    batch
+        .clear(task_key)
+        .clear(ValueClass::TaskQueue(TaskQueueClass::Due {
+            id: kept.task_id,
+            due: kept.kept_until,
+        }));
     data.write(batch.build_all())
         .await
         .caused_by(trc::location!())?;
@@ -510,12 +560,16 @@ async fn restore_checked(
     {
         RegistryWriteResult::Success(_) => {}
         err => {
-            // Put the hold back
-            let mut batch = BatchBuilder::new();
-            data::set_kept_account(&mut batch, account_id, &kept)?;
-            data.write(batch.build_all())
-                .await
-                .caused_by(trc::location!())?;
+            // Its destruction is due again, unless another request restored it
+            if let Some(task) = destruction
+                && server.registry().object::<Account>(id).await?.is_none()
+            {
+                let mut batch = BatchBuilder::new();
+                batch.schedule_task_with_id(kept.task_id, task);
+                data.write(batch.build_all())
+                    .await
+                    .caused_by(trc::location!())?;
+            }
             return Ok(Err(match err {
                 RegistryWriteResult::PrimaryKeyConflict { property, .. } => {
                     SetError::new(SetErrorType::PrimaryKeyViolation).with_description(format!(
@@ -535,16 +589,8 @@ async fn restore_checked(
         }
     }
 
-    // Its destruction is off
     let mut batch = BatchBuilder::new();
-    batch
-        .clear(ValueClass::TaskQueue(TaskQueueClass::Task {
-            id: kept.task_id,
-        }))
-        .clear(ValueClass::TaskQueue(TaskQueueClass::Due {
-            id: kept.task_id,
-            due: kept.kept_until,
-        }));
+    data::clear_kept_account(&mut batch, account_id, &kept);
     data.write(batch.build_all())
         .await
         .caused_by(trc::location!())?;

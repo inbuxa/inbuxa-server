@@ -9,6 +9,7 @@
 use crate::api::acl::{JmapAcl, JmapRights};
 use crate::changes::state::JmapCacheState;
 use calcard::jscalendar::{JSCalendarAlertAction, JSCalendarRelativeTo, JSCalendarType};
+use common::sharing::acl::changed_grantees;
 use common::{Server, auth::AccessToken, sharing::EffectiveAcl};
 use groupware::{
     DestroyArchive,
@@ -75,6 +76,7 @@ impl CalendarSet for Server {
 
         // Process creates
         let mut batch = BatchBuilder::new();
+        let mut grantees = Vec::new(); // inbuxa: told once it's saved
         'create: for (id, object) in request.unwrap_create() {
             if is_shared {
                 response.not_created.append(
@@ -126,9 +128,7 @@ impl CalendarSet for Server {
                     continue 'create;
                 }
 
-                self.refresh_acls(&calendar.acls, None)
-                    .await
-                    .caused_by(trc::location!())?;
+                grantees.extend(changed_grantees(&calendar.acls, &[]));
             }
 
             // Insert record
@@ -268,9 +268,15 @@ impl CalendarSet for Server {
                     response.not_updated.append(id, err.into());
                     continue 'update;
                 }
-                self.refresh_archived_acls(&new_calendar.acls, calendar.inner.acls.as_slice())
-                    .await
-                    .caused_by(trc::location!())?;
+                grantees.extend(changed_grantees(
+                    &new_calendar.acls,
+                    &calendar
+                        .inner
+                        .acls
+                        .iter()
+                        .map(AclGrant::from)
+                        .collect::<Vec<_>>(),
+                ));
             }
 
             // Update record
@@ -469,6 +475,10 @@ impl CalendarSet for Server {
             self.notify_task_queue();
             response.new_state = State::Exact(change_id).into();
         }
+
+        self.refresh_grantees(grantees)
+            .await
+            .caused_by(trc::location!())?;
 
         Ok(response)
     }
