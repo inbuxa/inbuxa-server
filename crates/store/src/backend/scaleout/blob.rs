@@ -12,6 +12,7 @@
 use super::{home, layout};
 use crate::{BlobStore, Store, backend::fs::FsStore};
 use registry::schema::structs::{self, BlobStoreBase};
+use types::blob_hash::BLOB_HASH_LEN;
 
 pub struct ShardedBlobStore {
     pub members: Vec<BlobStore>,
@@ -120,13 +121,18 @@ impl ShardedBlobStore {
         home(key, self.members.len())
     }
 
-    /// The home member, then the others in order (ST-17). An error from
-    /// the home member is returned without searching (ST-21).
+    /// The home member, then the others in order (ST-17). When the home
+    /// member fails, a blob named by its content is still looked for on the
+    /// others, where a copy can't be an older one; its error is returned when
+    /// none has it, and for any other name without searching (ST-21).
     pub async fn get(&self, key: &[u8]) -> trc::Result<Option<Vec<u8>>> {
         let home = self.home(key);
-        if let Some(data) = Box::pin(self.members[home].raw_get(key)).await? {
-            return Ok(Some(data));
-        }
+        let missed = match Box::pin(self.members[home].raw_get(key)).await {
+            Ok(Some(data)) => return Ok(Some(data)),
+            Ok(None) => Ok(None),
+            Err(err) if key.len() == BLOB_HASH_LEN => Err(err),
+            Err(err) => return Err(err),
+        };
         for (index, member) in self.members.iter().enumerate() {
             if index == home {
                 continue;
@@ -144,7 +150,7 @@ impl ShardedBlobStore {
                 return Ok(Some(data));
             }
         }
-        Ok(None)
+        missed
     }
 
     /// Writes go to the home member only (ST-18, ST-21).

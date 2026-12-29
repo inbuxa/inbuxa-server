@@ -70,7 +70,16 @@ pub mod vacation_response;
 pub trait JmapObject: std::fmt::Debug {
     type Property: Property + JmapObjectId + FromStr + Debug + Sync + Send;
     type Element: Element<Property = Self::Property> + JmapObjectId + Debug + Sync + Send;
-    type Id: FromStr + TryFrom<AnyId> + Into<Self::Element> + Serialize + Debug + Sync + Send;
+    type Id: FromStr
+        + TryFrom<AnyId>
+        + Into<Self::Element>
+        + Serialize
+        + Clone
+        + Eq
+        + std::hash::Hash
+        + Debug
+        + Sync
+        + Send;
 
     type Filter: Default + for<'de> DeserializeArguments<'de> + Debug + Sync + Send;
     type Comparator: Default + for<'de> DeserializeArguments<'de> + Debug + Sync + Send;

@@ -458,7 +458,20 @@ enum Format {
     JsonLines,
 }
 
-fn csv_field(value: &str) -> String {
+/// One field of a CSV line, quoted if it has to be.
+///
+/// A spreadsheet runs a field that starts like a formula, and a subject or a
+/// name may come from anybody: a quote in front makes it text.
+pub(super) fn csv_field(value: &str) -> String {
+    let is_formula =
+        value.starts_with(['=', '+', '-', '@', '\t', '\r']) && value.parse::<f64>().is_err();
+    let text;
+    let value = if is_formula {
+        text = format!("'{value}");
+        &text
+    } else {
+        value
+    };
     if value.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
@@ -805,6 +818,9 @@ mod tests {
     #[test]
     fn csv_quotes_what_needs_it() {
         assert_eq!(csv_field("plain"), "plain");
+        assert_eq!(csv_field("=1+1"), "'=1+1");
+        assert_eq!(csv_field("@SUM(A1,A2)"), "\"'@SUM(A1,A2)\"");
+        assert_eq!(csv_field("-5"), "-5");
         assert_eq!(csv_field("a,b"), "\"a,b\"");
         assert_eq!(csv_field("say \"hi\""), "\"say \"\"hi\"\"\"");
     }

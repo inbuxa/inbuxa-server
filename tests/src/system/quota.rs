@@ -159,6 +159,7 @@ pub async fn test(test: &mut TestServer) {
     // Test temporary blob quota (3 files)
     DISABLE_UPLOAD_QUOTA.store(false, std::sync::atomic::Ordering::Relaxed);
     let client = account.jmap_client().await;
+    next_upload_window().await;
     let raw_http =
         HttpRequest::with_credentials(8899, "user1@example.org", "this is a very strong password1");
     let upload_url = format!("/jmap/upload/{account_id}");
@@ -214,7 +215,7 @@ pub async fn test(test: &mut TestServer) {
     test.blob_expire_all().await;
 
     // Test temporary blob quota (50000 bytes)
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    next_upload_window().await;
     for i in 0..2 {
         assert_eq!(
             client
@@ -260,7 +261,9 @@ pub async fn test(test: &mut TestServer) {
         resp.headers
     );
     test.blob_expire_all().await;
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    // The rest is about the disk quota: how many uploads fall in one second
+    // depends on the machine
+    DISABLE_UPLOAD_QUOTA.store(true, std::sync::atomic::Ordering::Relaxed);
 
     // Test JMAP Quotas extension
     let response = account
@@ -538,8 +541,6 @@ pub async fn test(test: &mut TestServer) {
         1,
     );
 
-    DISABLE_UPLOAD_QUOTA.store(true, std::sync::atomic::Ordering::Relaxed);
-
     // Remove test data
     test.wait_for_tasks().await;
     test.destroy_all_mailboxes(&account).await;
@@ -728,6 +729,8 @@ async fn groupware_quota(test: &TestServer, account: &Account, other_account: &A
             }, "1"]
         ])
     };
+    // The upload limit is three files a second
+    next_upload_window().await;
     let response = account
         .jmap_method_calls(file_with_blob(account, "small.txt", 100, json!({})))
         .await
@@ -748,8 +751,7 @@ async fn groupware_quota(test: &TestServer, account: &Account, other_account: &A
         "{response}"
     );
 
-    // (the upload limit is three files a second)
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    next_upload_window().await;
     let account_id = account.id_string().to_string();
     let folder_id = other_account
         .jmap_create(
@@ -809,6 +811,16 @@ async fn groupware_quota(test: &TestServer, account: &Account, other_account: &A
             ]))
             .await;
     }
+}
+
+/// Uploads are counted by the clock's second here (`upload_ttl`): waits for the
+/// next one, so that a few uploads in a row fall in the same.
+async fn next_upload_window() {
+    let into_second = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .subsec_millis() as u64;
+    tokio::time::sleep(std::time::Duration::from_millis(1_010 - into_second)).await;
 }
 
 fn assert_over_quota<T: std::fmt::Debug>(result: Result<T, jmap_client::Error>) {

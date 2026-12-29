@@ -975,6 +975,55 @@ pub async fn test(test: &mut TestServer) {
             .contains(&departed_id.document_id()),
         "LH-6/AU-7: the deleted-but-held custodian is missing from held_accounts()"
     );
+
+    // A held group's own mailbox is held too, also once the group is deleted
+    let group = admin
+        .create_group_account("held-team@group.example.net", "Held team", &[])
+        .await;
+    let group_id = group.id();
+    let response = admin
+        .hold_set(json!({"reason": "Matter 9200", "create": {
+            "team": {"name": "Matter 9200", "scope": {"groups": [group_id.to_string()]}}}}))
+        .await;
+    assert!(
+        response["created"]["team"]["id"].is_string(),
+        "the hold on a group wasn't placed: {response}"
+    );
+    assert!(
+        !test
+            .server
+            .holds_on(group_id.document_id())
+            .await
+            .unwrap()
+            .is_empty(),
+        "the group's own mailbox isn't held"
+    );
+    admin
+        .registry_destroy(ObjectType::Account, [group_id])
+        .await
+        .assert_destroyed(&[group_id]);
+    let (_, response) = admin
+        .hold_call(
+            "inbuxa:DeletedAccount/get",
+            json!({"ids": [group_id.to_string()]}),
+        )
+        .await;
+    assert_eq!(
+        response["list"][0]["id"],
+        group_id.to_string(),
+        "a held group was deleted for good: {response}"
+    );
+    let (_, response) = admin
+        .hold_call(
+            "inbuxa:DeletedAccount/set",
+            json!({"destroy": [group_id.to_string()]}),
+        )
+        .await;
+    assert_eq!(
+        response["notDestroyed"][group_id.to_string()]["type"],
+        "forbidden",
+        "a held group's data could be destroyed: {response}"
+    );
 }
 
 async fn import(

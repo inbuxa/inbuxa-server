@@ -212,29 +212,36 @@ pub struct Member {
 }
 
 impl Member {
-    /// A person's account as the registry stores it; `None` for a group,
-    /// whose own data is held through its members.
+    /// An account as the registry stores it, a person's or a group's; `None`
+    /// for any other object.
     pub fn of(account_id: u32, object: &ObjectInner) -> Option<Member> {
-        let ObjectInner::Account(Account::User(user)) = object else {
-            return None;
+        let (domain_id, aliases, groups, tenant) = match object {
+            ObjectInner::Account(Account::User(user)) => (
+                user.domain_id,
+                &user.aliases,
+                user.member_group_ids
+                    .iter()
+                    .map(|id| id.document_id())
+                    .collect(),
+                user.member_tenant_id,
+            ),
+            ObjectInner::Account(Account::Group(group)) => (
+                group.domain_id,
+                &group.aliases,
+                Vec::new(),
+                group.member_tenant_id,
+            ),
+            _ => return None,
         };
-        let mut domains = vec![user.domain_id.document_id()];
-        domains.extend(
-            user.aliases
-                .iter()
-                .map(|alias| alias.domain_id.document_id()),
-        );
+        let mut domains = vec![domain_id.document_id()];
+        domains.extend(aliases.iter().map(|alias| alias.domain_id.document_id()));
         domains.sort_unstable();
         domains.dedup();
         Some(Member {
             account: account_id,
             domains,
-            groups: user
-                .member_group_ids
-                .iter()
-                .map(|id| id.document_id())
-                .collect(),
-            tenant: user.member_tenant_id.map(|id| id.document_id()),
+            groups,
+            tenant: tenant.map(|id| id.document_id()),
         })
     }
 }
@@ -247,6 +254,8 @@ impl Scope {
             || self.accounts.contains(&member.account)
             || member.domains.iter().any(|d| self.domains.contains(d))
             || member.groups.iter().any(|g| self.groups.contains(g))
+            // A held group's own mailbox, as well as its members'
+            || self.groups.contains(&member.account)
             || member.tenant.is_some_and(|t| self.tenants.contains(&t))
     }
 }
@@ -781,6 +790,31 @@ mod tests {
             tenants: vec![8],
             ..Default::default()
         }));
+
+        assert!(
+            reaches(Scope {
+                groups: vec![9],
+                ..Default::default()
+            }),
+            "the group's own mailbox"
+        );
+        let group = Member::of(
+            20,
+            &ObjectInner::Account(Account::Group(registry::schema::structs::GroupAccount {
+                domain_id: 3u32.into(),
+                member_tenant_id: Some(7u32.into()),
+                ..Default::default()
+            })),
+        );
+        assert_eq!(
+            group,
+            Some(Member {
+                account: 20,
+                domains: vec![3],
+                groups: vec![],
+                tenant: Some(7),
+            })
+        );
 
         // LH-2: leaving the held domain would free it, so the hold must name it
         let held = hold(

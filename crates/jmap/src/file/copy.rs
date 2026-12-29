@@ -15,6 +15,7 @@ use crate::{
         update_file_node, validate_file_node_hierarchy,
     },
 };
+use common::sharing::acl::changed_grantees;
 use common::{Server, auth::AccessToken, sharing::EffectiveAcl, storage::quota::QuotaBudget};
 use groupware::{cache::GroupwareCache, file::FileNode};
 use http_proto::HttpSessionData;
@@ -133,6 +134,7 @@ impl FileNodeCopy for Server {
         let on_success_delete = request.on_success_destroy_original.unwrap_or(false);
 
         let mut batch = BatchBuilder::new();
+        let mut grantees = Vec::new(); // inbuxa: told once it's saved
         let mut pending_names: AHashMap<(u32, String), Option<u32>> = AHashMap::new();
         let mut implicit_destroys: AHashSet<u32> = AHashSet::new();
         let mut created_folders = AHashMap::new();
@@ -434,9 +436,7 @@ impl FileNodeCopy for Server {
                     response.not_created.append(id, err.into());
                     continue 'create;
                 }
-                self.refresh_acls(&file_node.acls, None)
-                    .await
-                    .caused_by(trc::location!())?;
+                grantees.extend(changed_grantees(&file_node.acls, &[]));
             }
 
             if let Some(existing) = replaces {
@@ -510,6 +510,9 @@ impl FileNodeCopy for Server {
                 .caused_by(trc::location!())?;
             // inbuxa: replaced files queued their undelete tasks
             self.notify_task_queue();
+            self.refresh_grantees(std::mem::take(&mut grantees))
+                .await
+                .caused_by(trc::location!())?;
             response.new_state = State::Exact(change_id);
         }
 

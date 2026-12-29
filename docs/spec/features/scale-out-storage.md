@@ -347,10 +347,12 @@ Each requirement has an ID, and tests name the IDs they check.
     open question.
 - **ST-21.** One shard failing. Operations whose home is the failing shard
   fail with that backend's usual error, and the rest carry on. A read whose home
-  shard errors (rather than reporting a miss) returns the error without probing
-  the others. A write whose home shard is down fails, so local delivery answers
-  with a temporary failure and the message stays queued, as it would with a
-  single blob store down. **Decision:** writes aren't redirected to another
+  shard errors (rather than reporting a miss) returns that error. A blob named
+  by its content is first looked for on the others, where a member list that
+  changed may have left it: a copy there can't be an older one. A write whose
+  home shard is down fails, so local delivery answers with a temporary failure
+  and the message stays queued, as it would with a single blob store down.
+  **Decision:** writes aren't redirected to another
   shard. A redirected named blob would leave an older copy on its recovered
   home, and that copy would be read first.
 - **ST-22.** Validation. At least two members (the schema already requires
@@ -567,10 +569,8 @@ Decision).
   Test 11 uses one server and a second replicated store with its own
   marks, rather than two whole nodes.
 - **Settled from the code, not a change of intent:**
-  - The FileSystem backend reports any unreadable file as missing, so a
-    FileSystem member that can't be read looks like a miss (ST-17's search
-    of the other members), not ST-21's error. Its blobs still aren't
-    returned, and writes homed on it fail.
+  - The FileSystem backend reports only a file that isn't there as missing.
+    Any other failure to read it is ST-21's error.
   - Member lists are recorded under the fork's own keys (`_` subspace,
     `Sb` for the blob store, `Sm` for the in-memory store, `Sl` and the
     namespace for a lookup store). An in-memory list that differs is

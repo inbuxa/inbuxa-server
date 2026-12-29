@@ -9,12 +9,12 @@
 use std::time::Instant;
 
 use common::network::SessionStream;
-use email::message::delete::EmailDeletion;
+use email::{mailbox::INBOX_ID, message::delete::EmailDeletion};
 use registry::schema::enums::Permission;
 use store::{roaring::RoaringBitmap, write::BatchBuilder};
 use trc::AddContext;
 
-use crate::{Session, State, protocol::response::Response};
+use crate::{Session, State};
 
 impl<T: SessionStream> Session<T> {
     pub async fn handle_dele(&mut self, msgs: Vec<u32>) -> trc::Result<()> {
@@ -89,14 +89,22 @@ impl<T: SessionStream> Session<T> {
             if !deleted.is_empty() {
                 let num_deleted = deleted.len();
                 let mut batch = BatchBuilder::new();
-                let not_deleted = self
+                // inbuxa: out of the Inbox, which is what POP3 shows: a message
+                // that is in another folder too, or was moved to one meanwhile,
+                // stays there
+                let (destroyed, thread_ids) = self
                     .server
-                    .emails_delete(
+                    .emails_untag_or_delete(
                         mailbox.account_id,
-                        self.state.access_token().tenant_id(),
+                        self.state.access_token().account_tenant_ids(),
+                        INBOX_ID,
+                        &deleted,
                         &mut batch,
-                        deleted,
                     )
+                    .await
+                    .caused_by(trc::location!())?;
+                self.server
+                    .log_emptied_threads(mailbox.account_id, &mut batch, thread_ids, &destroyed)
                     .await
                     .caused_by(trc::location!())?;
 
@@ -107,22 +115,14 @@ impl<T: SessionStream> Session<T> {
                         .caused_by(trc::location!())?;
                     self.server.notify_task_queue();
                 }
-                if not_deleted.is_empty() {
-                    self.write_ok(format!(
-                        concat!(
-                            types::brand!(),
-                            " POP3 bids you farewell ({} messages deleted)."
-                        ),
-                        num_deleted
-                    ))
-                    .await?;
-                } else {
-                    self.write_bytes(
-                        Response::Err::<u32>("Some messages could not be deleted".into())
-                            .serialize(),
-                    )
-                    .await?;
-                }
+                self.write_ok(format!(
+                    concat!(
+                        types::brand!(),
+                        " POP3 bids you farewell ({} messages deleted)."
+                    ),
+                    num_deleted
+                ))
+                .await?;
             } else {
                 self.write_ok(concat!(
                     types::brand!(),

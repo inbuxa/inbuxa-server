@@ -16,6 +16,7 @@ use crate::{
     },
     types::state::State,
 };
+use ahash::AHashSet;
 use jmap_tools::Value;
 use serde::{Deserialize, Deserializer};
 use types::id::Id;
@@ -125,9 +126,16 @@ impl<T: JmapObject> GetRequest<T> {
             if ids.len() <= max_objects_in_get {
                 let mut valid = Vec::with_capacity(ids.len());
                 let mut invalid = Vec::new();
+                // inbuxa: RFC 8620, 5.1: an id asked for more than once is
+                // answered once
+                let mut seen = AHashSet::with_capacity(ids.len());
                 for id in ids {
                     match id {
-                        MaybeIdReference::Id(id) => valid.push(id),
+                        MaybeIdReference::Id(id) => {
+                            if seen.insert(id.clone()) {
+                                valid.push(id)
+                            }
+                        }
                         MaybeIdReference::Invalid(s) | MaybeIdReference::Reference(s) => {
                             invalid.push(MaybeInvalid::Invalid(s))
                         }

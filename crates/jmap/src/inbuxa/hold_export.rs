@@ -76,13 +76,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn csv(field: &str) -> String {
-    if field.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", field.replace('"', "\"\""))
-    } else {
-        field.to_string()
-    }
-}
+use super::audit_log::csv_field as csv;
 
 /// A path segment that's safe in a ZIP: no separators, no leading dots.
 fn segment(name: &str) -> String {

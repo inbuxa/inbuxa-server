@@ -49,8 +49,10 @@ use tokio_tungstenite::{
 pub const MAX_BLOB_SIZE: u64 = 64 * 1024 * 1024;
 /// Largest JMAP request.
 const MAX_REQUEST_SIZE: usize = 10 * 1024 * 1024;
-/// TLS handshakes a minute from one address.
-const HANDSHAKES_PER_MINUTE: u32 = 30;
+/// TLS handshakes a minute from one address. The link test makes more than a
+/// server does, all from one address: how many fall in one minute depends on
+/// when it starts.
+const HANDSHAKES_PER_MINUTE: u32 = if cfg!(feature = "test-mx") { 1_000 } else { 30 };
 
 type Body = UnsyncBoxBody<Bytes, std::io::Error>;
 

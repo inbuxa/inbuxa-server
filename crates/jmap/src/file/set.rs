@@ -11,6 +11,7 @@ use crate::{
     blob::download::BlobDownload,
     changes::state::JmapCacheState,
 };
+use common::sharing::acl::changed_grantees;
 use common::{
     DavResourceMetadata, DavResources, Server, auth::AccessToken, sharing::EffectiveAcl,
     storage::quota::QuotaBudget,
@@ -106,6 +107,7 @@ impl FileNodeSet for Server {
 
         // Process creates
         let mut batch = BatchBuilder::new();
+        let mut grantees = Vec::new(); // inbuxa: told once it's saved
         let mut created_folders = AHashMap::new();
         'create: for (id, object) in request.unwrap_create() {
             let mut file_node = FileNode::default();
@@ -358,9 +360,7 @@ impl FileNodeSet for Server {
                     continue 'create;
                 }
 
-                self.refresh_acls(&file_node.acls, None)
-                    .await
-                    .caused_by(trc::location!())?;
+                grantees.extend(changed_grantees(&file_node.acls, &[]));
             }
 
             // Insert record
@@ -666,20 +666,15 @@ impl FileNodeSet for Server {
                     response.not_updated.append(id, err.into());
                     continue 'update;
                 }
-                self.refresh_acls(
+                grantees.extend(changed_grantees(
                     &new_file_node.acls,
-                    Some(
-                        file_node
-                            .inner
-                            .acls
-                            .iter()
-                            .map(AclGrant::from)
-                            .collect::<Vec<_>>()
-                            .as_slice(),
-                    ),
-                )
-                .await
-                .caused_by(trc::location!())?;
+                    &file_node
+                        .inner
+                        .acls
+                        .iter()
+                        .map(AclGrant::from)
+                        .collect::<Vec<_>>(),
+                ));
             }
 
             let final_name = new_file_node.name.clone();
@@ -803,6 +798,9 @@ impl FileNodeSet for Server {
                 .caused_by(trc::location!())?;
             // inbuxa: destroyed files queued their undelete tasks
             self.notify_task_queue();
+            self.refresh_grantees(std::mem::take(&mut grantees))
+                .await
+                .caused_by(trc::location!())?;
 
             response.new_state = State::Exact(change_id).into();
         }

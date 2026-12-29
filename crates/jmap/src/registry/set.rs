@@ -385,6 +385,9 @@ impl RegistrySet for Server {
                 // inbuxa: MT-17, inbuxa-admin#257: the tenant write lock the
                 // last write took, released once it's saved or refused
                 let mut tenant_lock: Option<u32> = None;
+                // inbuxa: an error part way must not skip what follows: what was
+                // saved before it is in force, so the caches have to know
+                let saved: trc::Result<()> = Box::pin(async {
                 'outer: for (modification, mut value, mut new_object) in modifications {
                     if let Some(tenant_id) = tenant_lock.take() {
                         self.unlock_tenant_writes(tenant_id).await;
@@ -1104,8 +1107,10 @@ impl RegistrySet for Server {
                                 // inbuxa: UD-15, UD-17a: kept for its period, shares suspended
                                 if let ObjectInner::Account(account) = &object.inner
                                     && let Some(others) =
-                                        crate::inbuxa::deleted_account::keep(self, id, account)
-                                            .await?
+                                        crate::inbuxa::deleted_account::keep_or_put_back(
+                                            self, id, account, &object,
+                                        )
+                                        .await?
                                 {
                                     for other in others {
                                         cache_invalidator
@@ -1188,9 +1193,16 @@ impl RegistrySet for Server {
                         set.response.not_destroyed.append(id, SetError::not_found());
                     }
                 }
+                Ok(())
+                })
+                .await;
+                if let Some(tenant_id) = tenant_lock.take() {
+                    self.unlock_tenant_writes(tenant_id).await;
+                }
 
                 // Finalize cache invalidation
                 self.invalidate_caches(cache_invalidator).await?;
+                saved?;
 
                 // inbuxa: personal-data catalog: what the server holds may
                 // have changed, so the inventory's history is brought up to date

@@ -13,12 +13,26 @@ use mail_parser::HeaderName;
 use smtp_proto::{MAIL_BODY_8BITMIME, MAIL_BODY_BINARYMIME, MAIL_SMTPUTF8};
 use store::ahash::HashSet;
 
-use crate::SpamFilterContext;
+use crate::{Recipient, SpamFilterContext};
 
 // inbuxa: how many To/Cc addresses the similar-recipients check compares
 const SIMILAR_RECIPS_SAMPLE: usize = 50;
+// inbuxa: the longest address it compares, in bytes. A real one has at most 64
+// before the @ and 255 after it; an edit distance takes time proportional to
+// both lengths, and the parser accepts an address of any length
+const SIMILAR_RECIPS_MAX_LEN: usize = 320;
 // inbuxa: how much of the Subject is searched for each recipient
 const SUBJECT_SCAN_LEN: usize = 1_000;
+
+// inbuxa: the addresses compared with each other: the first of a real length
+fn similar_recips_sample<'x>(rcpts: &[&'x Recipient]) -> Vec<&'x Recipient> {
+    rcpts
+        .iter()
+        .filter(|rcpt| rcpt.email.address.len() <= SIMILAR_RECIPS_MAX_LEN)
+        .take(SIMILAR_RECIPS_SAMPLE)
+        .copied()
+        .collect()
+}
 
 pub trait SpamFilterAnalyzeRecipient: Sync + Send {
     fn spam_filter_analyze_recipient(
@@ -254,7 +268,7 @@ impl SpamFilterAnalyzeRecipient for Server {
             // Look for similar recipients
             // inbuxa: on the first SIMILAR_RECIPS_SAMPLE only; every pair of a
             // long header would take time quadratic in its length
-            let rcpts = &rcpts[..rcpts.len().min(SIMILAR_RECIPS_SAMPLE)];
+            let rcpts = similar_recips_sample(&rcpts);
             let mut hits = 0;
             let mut combinations = 0;
             for i in 0..rcpts.len() {
@@ -276,5 +290,34 @@ impl SpamFilterAnalyzeRecipient for Server {
                 ctx.result.add_tag("SUSPICIOUS_RECIPS");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SIMILAR_RECIPS_SAMPLE, similar_recips_sample};
+    use crate::{Email, Recipient};
+
+    #[test]
+    fn only_real_addresses_are_compared() {
+        let rcpt = |address: String| Recipient {
+            email: Email::new(&address),
+            name: None,
+        };
+        // The longest local part and domain there are
+        let longest = format!("{}@{}.org", "l".repeat(64), "d".repeat(250));
+        let mut rcpts = vec![rcpt("a".repeat(50_000) + "@example.org"), rcpt(longest)];
+        assert_eq!(
+            similar_recips_sample(&rcpts.iter().collect::<Vec<_>>()),
+            [&rcpts[1]]
+        );
+
+        // Long ones don't take the place of others
+        rcpts.extend((0..100).map(|_| rcpt("b".repeat(1_000) + "@example.org")));
+        rcpts.extend((0..100).map(|i| rcpt(format!("user{i}@example.org"))));
+        let rcpts = rcpts.iter().collect::<Vec<_>>();
+        let sample = similar_recips_sample(&rcpts);
+        assert_eq!(sample.len(), SIMILAR_RECIPS_SAMPLE);
+        assert!(sample.iter().all(|rcpt| rcpt.email.address.len() <= 320));
     }
 }

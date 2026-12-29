@@ -260,7 +260,20 @@ impl Session<'_> {
             send_message(&mut conn, self.message)
                 .await
                 .map_err(|e| host_failure(format!("Sending to {} failed: {e}", self.mx)))?;
-            read_reply(&mut conn, DATA_TIMEOUT).await?
+            match read_reply(&mut conn, DATA_TIMEOUT).await {
+                Ok(reply) => reply,
+                Err(_) => {
+                    // The server has the whole message and may well deliver
+                    // it: another host isn't given it too in this attempt
+                    for i in accepted {
+                        outcomes[i] = RcptOutcome::Deferred(format!(
+                            "451 4.4.2 {} did not answer after the message was sent",
+                            self.mx
+                        ));
+                    }
+                    return Ok(Delivered { outcomes, tls });
+                }
+            }
         } else {
             reply
         };
@@ -487,8 +500,12 @@ async fn send_message<S: AsyncRead + AsyncWrite + Unpin>(
     }
     out.clear();
     stuffer.finish(&mut out);
-    stream.write_all(&out).await?;
-    stream.flush().await
+    tokio::time::timeout(COMMAND_TIMEOUT, async {
+        stream.write_all(&out).await?;
+        stream.flush().await
+    })
+    .await
+    .map_err(|_| std::io::Error::other("the server stopped reading"))?
 }
 
 /// Doubles a dot that starts a line, across chunk boundaries.

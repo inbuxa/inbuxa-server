@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use std::{collections::HashSet, future::Future, vec};
@@ -99,6 +101,8 @@ impl SpamFilterAnalyzeMime for Server {
         let mut num_parts = 0;
         let mut num_parts_size = 0;
 
+        let body_parts = ctx.input.body_parts();
+        let attachment_parts = ctx.input.attachment_parts();
         for (part_id, part) in ctx.input.message.parts.iter().enumerate() {
             let part_id = part_id as u32;
             let mut ct = None;
@@ -106,7 +110,7 @@ impl SpamFilterAnalyzeMime for Server {
             let mut ct_type = String::new();
             let mut ct_subtype = String::new();
             let mut cte = String::new();
-            let mut is_attachment = ctx.input.message.attachments.contains(&part_id);
+            let mut is_attachment = attachment_parts.contains(&part_id);
             let mut has_content_id = false;
 
             for header in part.headers() {
@@ -246,7 +250,7 @@ impl SpamFilterAnalyzeMime for Server {
                                     .unwrap_or_default();
 
                                 if ctype.eq_ignore_ascii_case("text")
-                                    && !ctx.input.message.attachments.contains(&sub_part_id)
+                                    && !attachment_parts.contains(&sub_part_id)
                                 {
                                     num_text_parts += 1;
                                 } else if !ctype.eq_ignore_ascii_case("multipart") {
@@ -308,10 +312,7 @@ impl SpamFilterAnalyzeMime for Server {
                         .output
                         .text_parts
                         .get(part_id as usize)
-                        .filter(|_| {
-                            ctx.input.message.text_body.contains(&part_id)
-                                || ctx.input.message.html_body.contains(&part_id)
-                        })
+                        .filter(|_| body_parts.contains(&part_id))
                         .is_some_and(|p| match p {
                             TextPart::Plain { text_body, .. } => text_body.is_mixed_charset(),
                             TextPart::Html { text_body, .. } => text_body.is_mixed_charset(),

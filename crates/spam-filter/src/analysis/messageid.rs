@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
 use std::future::Future;
@@ -10,6 +12,9 @@ use common::Server;
 use mail_parser::HeaderName;
 
 use crate::{Hostname, SpamFilterContext};
+
+// inbuxa: how much of the Message-ID is searched for each recipient
+const MID_SCAN_LEN: usize = 1_000;
 
 pub trait SpamFilterAnalyzeMid: Sync + Send {
     fn spam_filter_analyze_message_id(
@@ -77,6 +82,8 @@ impl SpamFilterAnalyzeMid for Server {
                 }
 
                 // To/Cc addresses present in Message-ID checks
+                // inbuxa: only its start is searched for each recipient
+                let mid = &mid[..mid.floor_char_boundary(MID_SCAN_LEN)];
                 for rcpt in ctx.output.all_recipients() {
                     if mid.contains(rcpt.email.address.as_str()) {
                         ctx.result.add_tag("MID_CONTAINS_TO");

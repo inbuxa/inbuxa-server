@@ -121,6 +121,7 @@ impl Outbox {
             attempting: HashSet::new(),
         };
         let mut messages = Vec::new();
+        let mut unreadable = HashSet::new();
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -135,6 +136,8 @@ impl Outbox {
                     Some(meta) => meta,
                     None => {
                         eprintln!("inbuxa-relay: unreadable outbound entry {id}, skipped");
+                        // Its message stays too, for whoever looks into it
+                        unreadable.insert(id.to_string());
                         continue;
                     }
                 };
@@ -157,7 +160,9 @@ impl Outbox {
         }
         for (name, path) in messages {
             let id = name.split('.').next().unwrap_or("");
-            if name.ends_with(".tmp") || !outbox.entries.contains_key(id) {
+            if name.ends_with(".tmp")
+                || !(outbox.entries.contains_key(id) || unreadable.contains(id))
+            {
                 let _ = fs::remove_file(path);
             }
         }
@@ -415,14 +420,16 @@ impl Outbox {
 
     /// Writes changed properties, the commit point for a status.
     fn save(&mut self, meta: Meta) -> io::Result<()> {
+        let path = self.meta_path(&meta.id);
         let json = serde_json::to_vec(&meta).map_err(io::Error::other)?;
-        write_atomic(&self.meta_path(&meta.id), &json)?;
+        // Before it's written: with a full disk, a delivered message would
+        // otherwise be due again and go out at every try
         let modseq = self.log.bump();
         if let Some(e) = self.entries.get_mut(&meta.id) {
             e.meta = meta;
             e.modseq = modseq;
         }
-        Ok(())
+        write_atomic(&path, &json)
     }
 }
 
@@ -690,5 +697,48 @@ mod tests {
         assert!(is_valid_id(&new_id()));
         assert!(!crate::spool::is_valid_id(&new_id()));
         assert!(!is_valid_id("o../../etc/passwd"));
+    }
+
+    #[test]
+    fn a_result_that_cannot_be_written_still_counts() {
+        let d = dir("full");
+        let mut outbox = Outbox::open(&d).unwrap();
+        let blob = upload(&d.join("uploads"), b"Subject: x\r\n\r\nx\r\n");
+        let id = outbox
+            .create(
+                &blob,
+                "blob",
+                envelope("a@example.com", &["b@example.org"]),
+                &settings(),
+                false,
+                100,
+            )
+            .unwrap();
+        assert_eq!(outbox.take_due(100, 10).len(), 1);
+        // As a full disk does, this makes the write fail
+        fs::remove_dir_all(&d).unwrap();
+        let delivered = DeliveryStatus {
+            delivered: Delivered::Yes,
+            ..DeliveryStatus::queued()
+        };
+        outbox
+            .record(&id, vec![("b@example.org".into(), delivered)], &[1], 100)
+            .unwrap_err();
+        assert!(outbox.take_due(1_000, 10).is_empty(), "sent again");
+    }
+
+    #[test]
+    fn an_unreadable_entry_keeps_its_message() {
+        let d = dir("unreadable");
+        fs::create_dir_all(&d).unwrap();
+        let (kept, orphan) = (new_id(), new_id());
+        fs::write(d.join(format!("{kept}.json")), b"{").unwrap();
+        fs::write(d.join(format!("{kept}.eml")), b"mail").unwrap();
+        fs::write(d.join(format!("{orphan}.eml")), b"mail").unwrap();
+        let outbox = Outbox::open(&d).unwrap();
+        assert_eq!(outbox.count(), 0);
+        assert!(d.join(format!("{kept}.eml")).exists());
+        assert!(!d.join(format!("{orphan}.eml")).exists());
+        fs::remove_dir_all(&d).unwrap();
     }
 }

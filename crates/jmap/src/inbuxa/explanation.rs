@@ -425,6 +425,18 @@ async fn facts(
     access_token: &AccessToken,
     subject: &Subject,
 ) -> trc::Result<Result<Facts, SetError<P>>> {
+    // inbuxa: Explain can't show what the administrator couldn't open
+    let needs = match subject {
+        Subject::DeliveryFailure { .. } => Some(Permission::SysQueuedMessageGet),
+        Subject::LogEntry { .. } => Some(Permission::SysLogGet),
+        Subject::StoredTraceEvent { .. } => Some(Permission::SysTraceGet),
+        _ => None,
+    };
+    if needs.is_some_and(|permission| !access_token.has_permission(permission)) {
+        return Ok(Err(SetError::forbidden().with_description(
+            "You don't have permission to open what this explains.",
+        )));
+    }
     let mut facts = Facts::default();
     match subject {
         Subject::DeliveryFailure {

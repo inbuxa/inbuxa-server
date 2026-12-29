@@ -83,13 +83,16 @@ impl FormHandler for Server {
             .get_or_default(&form.from_email)
             .trim()
             .to_lowercase();
-        let from_subject = form_data.get_or_default(&form.from_subject).trim();
-        let from_name = form_data.get_or_default(&form.from_name).trim();
+        // inbuxa: on one line: a line break would start a header of the visitor's
+        let from_subject = one_line(form_data.get_or_default(&form.from_subject));
+        let from_name = one_line(form_data.get_or_default(&form.from_name));
 
         // Validate email
         let mut failure = None;
         let mut has_success = false;
-        if form.validate_domain && from_email != form.from_email.default {
+        if !is_plain_address(&from_email) {
+            failure = Some(Cow::Borrowed("Please enter a valid email address."));
+        } else if form.validate_domain && from_email != form.from_email.default {
             if let Some(domain) = from_email.rsplit_once('@').and_then(|(local, domain)| {
                 if !local.is_empty()
                     && domain.contains('.')
@@ -145,7 +148,7 @@ impl FormHandler for Server {
 
             // Build message
             let message = MessageBuilder::new()
-                .from((from_name, from_email.as_str()))
+                .from((from_name.as_str(), from_email.as_str()))
                 .header(
                     "To",
                     HeaderType::Address(Address::List(
@@ -166,7 +169,7 @@ impl FormHandler for Server {
                     make_boundary("."),
                     self.core.network.server_name
                 ))
-                .subject(from_subject)
+                .subject(from_subject.as_str())
                 .text_body(body)
                 .write_to_vec()
                 .unwrap_or_default();
@@ -248,6 +251,44 @@ impl FormData {
                 .unwrap_or(field.default.as_str())
         } else {
             field.default.as_str()
+        }
+    }
+}
+
+// inbuxa: a form value for a header
+fn one_line(value: &str) -> String {
+    value.replace(char::is_control, " ").trim().to_string()
+}
+
+// inbuxa: whether an address can be written between "<" and ">" as it is
+fn is_plain_address(address: &str) -> bool {
+    !address
+        .chars()
+        .any(|ch| ch.is_control() || ch.is_whitespace() || matches!(ch, '<' | '>' | ',' | ';'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_plain_address, one_line};
+
+    #[test]
+    fn a_visitor_adds_no_headers() {
+        assert_eq!(one_line(" Hi\r\nBcc: a@b.c\u{0} "), "Hi  Bcc: a@b.c");
+        for address in [
+            "",
+            "jane@example.org",
+            "jane.o'neil+x@example.org",
+            "jürg@example.org",
+        ] {
+            assert!(is_plain_address(address), "{address}");
+        }
+        for address in [
+            "a@b.c>\r\nbcc: <d@e.f",
+            "a@b.c\nx: y",
+            "a@b.c, d@e.f",
+            "a b@c.d",
+        ] {
+            assert!(!is_plain_address(address), "{address}");
         }
     }
 }

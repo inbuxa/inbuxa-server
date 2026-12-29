@@ -237,7 +237,7 @@ const PHONE_WORDS: &[&str] = &[
 ];
 
 fn phone_numbers(text: &str, findings: &mut Findings) {
-    let mut international = Vec::new();
+    let mut international: Vec<std::ops::Range<usize>> = Vec::new();
     for m in PHONE_INTL.find_iter(text) {
         let number = digits(m.as_str());
         if (8..=15).contains(&number.len()) && stands_alone(text, m.start() + 1, m.end()) {
@@ -248,7 +248,13 @@ fn phone_numbers(text: &str, findings: &mut Findings) {
     for m in PHONE_NATIONAL.find_iter(text) {
         let number = digits(m.as_str());
         // Not the tail of an international number already counted
-        if international.iter().any(|r| r.contains(&m.start())) {
+        // (they're in order: looking through all of them for each number took
+        // minutes with a long list)
+        let next = international.partition_point(|r| r.end <= m.start());
+        if international
+            .get(next)
+            .is_some_and(|r| r.contains(&m.start()))
+        {
             continue;
         }
         if (9..=11).contains(&number.len())
@@ -421,6 +427,22 @@ mod tests {
 
     fn count(id: &str, text: &str) -> usize {
         by_id(id).unwrap().count(text)
+    }
+
+    #[test]
+    fn a_long_list_of_phone_numbers_is_quick() {
+        let list = (0..40_000)
+            .map(|i| format!("+49 30 {i:08}\n"))
+            .collect::<String>();
+        let started = std::time::Instant::now();
+        assert_eq!(count("phone-numbers", &list), 40_000);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
+        // The tail of an international number isn't another one
+        assert_eq!(count("phone-numbers", "phone +49 30 12345678"), 1);
     }
 
     #[test]

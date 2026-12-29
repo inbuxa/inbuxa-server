@@ -12,7 +12,7 @@ use crate::{
     spawn_op,
 };
 use common::{
-    auth::AccessToken, ipc::CacheInvalidation, network::SessionStream, sharing::EffectiveAcl,
+    auth::AccessToken, network::SessionStream, sharing::EffectiveAcl,
     storage::index::ObjectIndexBuilder,
 };
 use compact_str::ToCompactString;
@@ -470,7 +470,7 @@ impl<T: SessionStream> Session<T> {
 
             // Invalidate ACLs
             data.server
-                .invalidate_caches(CacheInvalidation::AccessToken(acl_account_id).into())
+                .refresh_grantees(vec![acl_account_id])
                 .await
                 .imap_ctx(&arguments.tag, trc::location!())?;
 

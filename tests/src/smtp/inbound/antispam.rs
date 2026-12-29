@@ -276,6 +276,8 @@ async fn antispam() {
         .join("antispam");
     let filter_test = std::env::var("TEST_NAME").ok();
 
+    costly_messages(&test.server).await;
+
     for test_name in [
         "combined",
         "ip",
@@ -856,6 +858,72 @@ async fn antispam() {
         assert_eq!(spam_ctx.output.urls.len(), DOMAINS);
         assert!(looked_up > 0, "no link domain was looked up");
         assert!(looked_up <= 50, "{looked_up} link domains looked up");
+    }
+}
+
+// inbuxa: messages made to cost as much as possible, through the whole filter
+async fn costly_messages(server: &Server) {
+    let addresses = |count: usize, len: usize| {
+        (0..count)
+            .map(|i| format!("{i}{}@example{i}.org", "ab".repeat(len / 2)))
+            .collect::<Vec<_>>()
+    };
+    let message = |to: &str, subject: &str, text: &str| {
+        format!(
+            "From: a@example.com\r\nTo: {to}\r\nMessage-ID: <{}@example.com>\r\nSubject: {subject}\r\n\r\n{text}\r\n",
+            "m".repeat(100_000)
+        )
+    };
+    let words = (0..25_000)
+        .map(|i| format!("word{}", (b'a' + (i % 26) as u8) as char))
+        .collect::<Vec<_>>()
+        .join("\r\n ");
+    let parts = (0..20_000)
+        .map(|_| "--b\r\nContent-Type: text/plain\r\n\r\nx\r\n")
+        .collect::<String>();
+    for (name, message) in [
+        (
+            "long addresses",
+            message(&addresses(50, 20_000).join(",\r\n "), "Hi", "Text"),
+        ),
+        ("long subject", message("b@example.org", &words, "Text")),
+        (
+            "long run in a link",
+            message(
+                "b@example.org",
+                "Hi",
+                &format!("http://{}", "-".repeat(1_000_000)),
+            ),
+        ),
+        (
+            "many recipients",
+            message(
+                &addresses(100_000, 4).join(",\r\n "),
+                "Hi",
+                &addresses(25_000, 6).join("\r\n"),
+            ),
+        ),
+        (
+            "many domains",
+            message("b@example.org", "Hi", &addresses(25_000, 4).join("\r\n")),
+        ),
+        (
+            "many parts",
+            format!(
+                "From: a@example.com\r\nTo: b@example.org\r\nSubject: Hi\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n{parts}--b--\r\n"
+            ),
+        ),
+    ] {
+        let parsed = MessageParser::new().parse(&message).unwrap();
+        let started = Instant::now();
+        let mut ctx = server.spam_filter_init(SpamFilterInput::from_message(&parsed, 0));
+        server.spam_filter_classify(&mut ctx).await;
+        server.spam_build_tokens(&ctx).await;
+        let elapsed = started.elapsed();
+        println!("{name}: {} KB in {elapsed:?}", message.len() / 1024);
+        // An unoptimized build is up to 60 times slower
+        let limit = Duration::from_secs(if cfg!(debug_assertions) { 90 } else { 10 });
+        assert!(elapsed < limit, "{name} took {elapsed:?}");
     }
 }
 

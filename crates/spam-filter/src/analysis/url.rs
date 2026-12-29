@@ -45,6 +45,8 @@ const MAX_HOMOGRAPH_LOOKUPS: usize = 10;
 // message with more domains has the rest treated as not trusted and not
 // redirectors; their DNSBL checks stay within the DNSBL limits.
 const MAX_LINK_DOMAIN_LOOKUPS: usize = 50;
+// inbuxa: how many different links of one message are looked at
+const MAX_LINKS: usize = 10_000;
 
 // inbuxa: how many of those trust lookups run at once
 const LINK_DOMAIN_LOOKUP_CONCURRENCY: usize = 8;
@@ -178,10 +180,11 @@ impl SpamFilterAnalyzeUrl for Server {
                 );
             }
         }
+        let recipient_domains = ctx.output.recipient_domains();
+        let body_parts = ctx.input.body_parts();
         for (part_id, part) in ctx.output.text_parts.iter().enumerate() {
             let part_id = part_id as u32;
-            let is_body = ctx.input.message.text_body.contains(&part_id)
-                || ctx.input.message.html_body.contains(&part_id);
+            let is_body = body_parts.contains(&part_id);
             let text_location = if is_body {
                 Location::BodyText
             } else {
@@ -230,11 +233,8 @@ impl SpamFilterAnalyzeUrl for Server {
                             && let Some(url_parsed) = &url.url_parsed
                         {
                             let host = url_parsed.host.sld_or_default();
-                            for rcpt in ctx.output.all_recipients() {
-                                if rcpt.email.domain_part.sld_or_default() == host {
-                                    ctx.result.add_tag("RCPT_DOMAIN_IN_BODY");
-                                    break;
-                                }
+                            if recipient_domains.contains(host) {
+                                ctx.result.add_tag("RCPT_DOMAIN_IN_BODY");
                             }
                         }
 
@@ -533,6 +533,10 @@ fn collect_url(
     url: UrlParts<'static>,
     location: Location,
 ) {
+    // inbuxa: each is checked against every rule
+    if urls.len() + inferred_urls.len() >= MAX_LINKS {
+        return;
+    }
     if url.is_explicit_link() {
         urls.insert(ElementLocation::new(url, location));
     } else {

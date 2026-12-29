@@ -309,6 +309,11 @@ impl JmapAcl for Server {
         }
 
         for grant in grants {
+            // inbuxa: an account deleted since the folder was shared with it
+            // gets nothing, and must not stop every other change
+            if !principal_ids.contains(grant.account_id) && previous.contains(grant.account_id) {
+                continue;
+            }
             if !principal_ids.contains(grant.account_id)
                 || self
                     .try_account(grant.account_id)

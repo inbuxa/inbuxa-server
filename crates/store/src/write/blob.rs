@@ -155,6 +155,36 @@ impl Store {
         Ok(())
     }
 
+    /// inbuxa: deletes one blob nothing linked when the purge listed it. The same
+    /// content may have been stored again since: whoever does links it first,
+    /// and writes the bytes only if there is no commit marker. So the marker
+    /// goes first, and the bytes only if there is still no link.
+    async fn purge_blob(&self, blob_store: &BlobStore, hash: BlobHash) -> trc::Result<()> {
+        let commit = BlobOp::Commit { hash: hash.clone() };
+        let mut batch = BatchBuilder::new();
+        batch.clear(commit.clone());
+        self.write(batch.build_all())
+            .await
+            .caused_by(trc::location!())?;
+
+        let result = match self.blob_holders(&hash).await {
+            Ok(holders) if holders.is_empty() => {
+                blob_store.delete_blob(hash.as_ref()).await.map(|_| true)
+            }
+            Ok(_) => Ok(false),
+            Err(err) => Err(err),
+        };
+        if !matches!(result, Ok(true)) {
+            // Still there: the marker goes back, and the next purge looks again
+            let mut batch = BatchBuilder::new();
+            batch.set(commit, Vec::new());
+            self.write(batch.build_all())
+                .await
+                .caused_by(trc::location!())?;
+        }
+        result.map(|_| ())
+    }
+
     pub async fn purge_blobs(&self, blob_store: BlobStore, shard_index: u8) -> trc::Result<()> {
         let mut total_active = 0;
         let mut total_deleted = 0;
@@ -204,8 +234,7 @@ impl Store {
 
         // Delete expired or unlinked blobs. inbuxa: BLOB_PURGE_DELETES at
         // once; one at a time, a purge against an S3 blob store spends nearly
-        // all its time waiting on round trips. A failed delete still stops
-        // the purge before any hash below is cleared.
+        // all its time waiting on round trips.
         let hashes = state
             .delete_keys
             .iter()
@@ -217,7 +246,7 @@ impl Store {
         futures::stream::iter(hashes)
             .map(|hash| {
                 let blob_store = blob_store.clone();
-                async move { blob_store.delete_blob(hash.as_ref()).await }
+                async move { self.purge_blob(&blob_store, hash).await }
             })
             .buffer_unordered(BLOB_PURGE_DELETES)
             .try_for_each(|_| async { Ok(()) })
@@ -227,6 +256,10 @@ impl Store {
         // Delete hashes
         let mut batch = BatchBuilder::new();
         for (account_id, op) in state.delete_keys {
+            if matches!(op, BlobOp::Commit { .. }) {
+                // inbuxa: cleared with its blob
+                continue;
+            }
             if batch.is_large_batch() {
                 self.write(batch.build_all())
                     .await

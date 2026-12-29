@@ -2,9 +2,11 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ *
+ * Modified by Coffey Labs in 2026 for INBUXA.
  */
 
-use super::{ElementLocation, is_trusted_domain};
+use super::{DomainTrust, ElementLocation};
 use crate::{
     Email, Hostname, Recipient, SpamFilterContext, TextPart,
     modules::{
@@ -21,6 +23,18 @@ use mail_auth::DkimResult;
 use mail_parser::{HeaderName, HeaderValue, Host, parsers::MessageStream};
 use nlp::tokenizers::types::TokenType;
 use std::{collections::HashSet, future::Future};
+
+// inbuxa: how many different addresses of one message are looked at
+const MAX_EMAILS: usize = 5_000;
+
+// inbuxa: whether something was found in the message's content, which may name
+// as much as its sender likes, and not in its headers or its envelope
+fn is_in_content(location: Location) -> bool {
+    matches!(
+        location,
+        Location::BodyText | Location::BodyHtml | Location::Attachment | Location::HeaderSubject
+    )
+}
 
 pub trait SpamFilterAnalyzeDomain: Sync + Send {
     fn spam_filter_analyze_domain(
@@ -140,10 +154,11 @@ impl SpamFilterAnalyzeDomain for Server {
         ));
 
         // Add emails found in the message
+        let recipients = ctx.output.recipient_addresses();
+        let body_parts = ctx.input.body_parts();
         for (part_id, part) in ctx.output.text_parts.iter().enumerate() {
             let part_id = part_id as u32;
-            let is_body = ctx.input.message.text_body.contains(&part_id)
-                || ctx.input.message.html_body.contains(&part_id);
+            let is_body = body_parts.contains(&part_id);
             let tokens = match part {
                 TextPart::Plain { tokens, .. } => tokens,
                 TextPart::Html {
@@ -151,6 +166,7 @@ impl SpamFilterAnalyzeDomain for Server {
                     html_tokens,
                     ..
                 } => {
+                    let mut found = emails.len();
                     emails.extend(html_tokens.iter().filter_map(|token| {
                         if let HtmlToken::StartTag {
                             name: A,
@@ -164,7 +180,8 @@ impl SpamFilterAnalyzeDomain for Server {
                                     let email =
                                         Email::new(value.split_once('?').map_or(value, |(e, _)| e));
 
-                                    if email.is_valid() {
+                                    if email.is_valid() && found < MAX_EMAILS {
+                                        found += 1;
                                         return Some(ElementLocation::new(
                                             Recipient { email, name: None },
                                             if is_body {
@@ -189,15 +206,12 @@ impl SpamFilterAnalyzeDomain for Server {
             for token in tokens {
                 if let TokenType::Email(email) = token {
                     if !ctx.input.is_train && is_body && !ctx.result.has_tag("RCPT_IN_BODY") {
-                        for rcpt in ctx.output.all_recipients() {
-                            if &rcpt.email == email {
-                                ctx.result.add_tag("RCPT_IN_BODY");
-                                break;
-                            }
+                        if recipients.contains(email) {
+                            ctx.result.add_tag("RCPT_IN_BODY");
                         }
                     }
 
-                    if email.is_valid() {
+                    if email.is_valid() && emails.len() < MAX_EMAILS {
                         emails.insert(ElementLocation::new(
                             Recipient {
                                 email: email.clone(),
@@ -216,15 +230,18 @@ impl SpamFilterAnalyzeDomain for Server {
 
         if !ctx.input.is_train {
             // Validate email
-            for email in &emails {
+            // inbuxa: a limited number of domains is looked up, each once, those
+            // of the message's headers and its sender before those in its text
+            let mut trust = DomainTrust::new(self, ctx.input.span_id);
+            let mut ordered = emails.iter().collect::<Vec<_>>();
+            ordered.sort_by_key(|email| is_in_content(email.location));
+            for email in ordered {
                 // Skip trusted domains
                 if !email.element.email.is_valid()
-                    || is_trusted_domain(
-                        self,
-                        &email.element.email.domain_part.fqdn,
-                        ctx.input.span_id,
-                    )
-                    .await
+                    || trust
+                        .is_trusted(&email.element.email.domain_part.fqdn)
+                        .await
+                        != Some(false)
                 {
                     continue;
                 }
@@ -239,9 +256,12 @@ impl SpamFilterAnalyzeDomain for Server {
             }
 
             // Validate domains
-            for domain in &domains {
+            let mut trust = DomainTrust::new(self, ctx.input.span_id);
+            let mut ordered = domains.iter().collect::<Vec<_>>();
+            ordered.sort_by_key(|domain| is_in_content(domain.location));
+            for domain in ordered {
                 // Skip trusted domains
-                if !is_trusted_domain(self, &domain.element, ctx.input.span_id).await {
+                if trust.is_trusted(&domain.element).await == Some(false) {
                     // Check Domain DNSBL
                     check_dnsbl(
                         self,

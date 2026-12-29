@@ -60,6 +60,18 @@ impl BlobUpload for Server {
         'outer: for (create_id, upload_object) in request.create {
             let mut data = Vec::new();
 
+            // inbuxa: as many as the session says (maxDataSources)
+            if upload_object.data.len() > self.core.jmap.request_max_calls {
+                response.not_created.append(
+                    create_id,
+                    SetError::too_large().with_description(format!(
+                        "A blob is made from {} parts at most.",
+                        self.core.jmap.request_max_calls
+                    )),
+                );
+                continue 'outer;
+            }
+
             for data_source in upload_object.data {
                 let bytes = match data_source {
                     DataSourceObject::Id { id, length, offset } => {

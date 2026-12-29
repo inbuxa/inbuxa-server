@@ -10,6 +10,7 @@ use crate::{
     api::acl::{JmapAcl, JmapRights},
     changes::state::JmapCacheState,
 };
+use common::sharing::acl::changed_grantees;
 use common::{
     Server, auth::AccessToken, sharing::EffectiveAcl, storage::index::ObjectIndexBuilder,
 };
@@ -136,6 +137,7 @@ impl MailboxSet for Server {
 
         // Process creates
         let mut batch = BatchBuilder::new();
+        let mut grantees = Vec::new(); // inbuxa: told once it's saved
         'create: for (id, object) in request.unwrap_create() {
             let Some(object) = object.into_object() else {
                 continue;
@@ -158,6 +160,7 @@ impl MailboxSet for Server {
 
             match self.mailbox_set_item(object, None, &ctx).await? {
                 Ok(builder) => {
+                    grantees.extend(changed_grantees(&builder.changes().unwrap().acls, &[]));
                     batch
                         .with_account_id(account_id)
                         .with_collection(Collection::Mailbox);
@@ -203,6 +206,10 @@ impl MailboxSet for Server {
                 .caused_by(trc::location!())?
                 .into();
         }
+
+        self.refresh_grantees(std::mem::take(&mut grantees))
+            .await
+            .caused_by(trc::location!())?;
 
         // Process updates
         let mut will_update = Vec::with_capacity(request.update.as_ref().map_or(0, |u| u.len()));
@@ -281,11 +288,16 @@ impl MailboxSet for Server {
                     }
                 }
 
+                let current_acls = mailbox.inner.acls.clone();
                 match self
                     .mailbox_set_item(object, (document_id, mailbox).into(), &ctx)
                     .await?
                 {
                     Ok(builder) => {
+                        grantees.extend(changed_grantees(
+                            &builder.changes().unwrap().acls,
+                            &current_acls,
+                        ));
                         batch
                             .with_account_id(account_id)
                             .with_collection(Collection::Mailbox);
@@ -345,6 +357,10 @@ impl MailboxSet for Server {
                 }
             }
         }
+
+        self.refresh_grantees(grantees)
+            .await
+            .caused_by(trc::location!())?;
 
         // Process deletions
         for id in ctx.will_destroy {
@@ -782,13 +798,6 @@ impl MailboxSet for Server {
             {
                 return Ok(Err(err.into()));
             }
-
-            self.refresh_acls(
-                &changes.acls,
-                current.as_ref().map(|m| m.inner.acls.as_slice()),
-            )
-            .await
-            .caused_by(trc::location!())?;
         }
 
         // Validate

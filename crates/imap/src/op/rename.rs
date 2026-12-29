@@ -83,7 +83,12 @@ impl<T: SessionStream> SessionData<T> {
         let mailbox_id = {
             let mut mailbox_id = None;
             for account in self.mailboxes.lock().iter() {
-                if let Some(mailbox_id_) = account.mailbox_names.get(&arguments.mailbox_name) {
+                // inbuxa: the folder of this name, not the one the name leads to
+                if let Some(mailbox_id_) = account
+                    .hidden_mailboxes
+                    .get(&arguments.mailbox_name)
+                    .or_else(|| account.mailbox_names.get(&arguments.mailbox_name))
+                {
                     if account.account_id == params.account_id {
                         mailbox_id = (*mailbox_id_).into();
                         break;

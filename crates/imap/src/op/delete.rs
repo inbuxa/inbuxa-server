@@ -61,7 +61,7 @@ impl<T: SessionStream> SessionData<T> {
 
         // Validate mailbox
         let (account_id, mailbox_id) =
-            if let Some(mailbox) = self.get_mailbox_by_name(&arguments.mailbox_name) {
+            if let Some(mailbox) = self.get_mailbox_named(&arguments.mailbox_name) {
                 (mailbox.account_id, mailbox.mailbox_id)
             } else {
                 return Err(trc::ImapEvent::Error
@@ -113,6 +113,7 @@ impl<T: SessionStream> SessionData<T> {
         for account in self.mailboxes.lock().iter_mut() {
             if account.account_id == account_id {
                 account.mailbox_names.remove(&arguments.mailbox_name);
+                account.hidden_mailboxes.remove(&arguments.mailbox_name);
                 account.mailbox_state.remove(&mailbox_id);
                 break;
             }

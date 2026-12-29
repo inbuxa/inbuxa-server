@@ -105,6 +105,12 @@ impl<'x> Iterator for TypesTokenizer<'x> {
 
 // inbuxa: "[ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255]"
 const IPV6_LITERAL_MAX_LEN: usize = 47;
+// inbuxa: how far the user, host and port of a link are looked for, and how long
+// the whole link may be. Every token up to there is kept meanwhile, about 40
+// bytes for each byte of a run of dashes.
+const URL_AUTHORITY_MAX_LEN: usize = 1_024;
+const URL_MAX_LEN: usize = 32 * 1_024;
+const HOSTNAME_MAX_LEN: usize = 255;
 
 impl<'x> TypesTokenizer<'x> {
     pub fn new(text: &'x str) -> Self {
@@ -259,7 +265,12 @@ impl<'x> TypesTokenizer<'x> {
         if has_scheme {
             let restore_pos = self.peek_pos;
             let mut has_user_info = false;
+            let mut first = usize::MAX;
             while let Some(token) = self.peek() {
+                first = first.min(token.from);
+                if token.from - first > URL_AUTHORITY_MAX_LEN {
+                    break;
+                }
                 match token.word {
                     TokenType::Punctuation('@') => {
                         has_user_info = true;
@@ -294,8 +305,13 @@ impl<'x> TypesTokenizer<'x> {
             let mut is_ipv6 = false;
 
             let mut last_label_is_tld = false;
+            let mut first = usize::MAX;
 
             while let Some(token) = self.peek() {
+                first = first.min(token.from);
+                if token.from - first > URL_AUTHORITY_MAX_LEN {
+                    break;
+                }
                 match token.word {
                     TokenType::Alphabetic(text) | TokenType::Alphanumeric(text) => {
                         last_label_is_tld = text.len() >= 2
@@ -397,6 +413,9 @@ impl<'x> TypesTokenizer<'x> {
             let mut c_count = 0;
             let mut seen_quote = false;
             while let Some(token) = self.peek() {
+                if token.from - start_pos > URL_MAX_LEN {
+                    break;
+                }
                 match token.word {
                     TokenType::Alphabetic(_)
                     | TokenType::Alphanumeric(_)
@@ -522,6 +541,9 @@ impl<'x> TypesTokenizer<'x> {
                     continue;
                 }
                 TokenType::Punctuation('-') if last_ch == 0 || last_ch == b'-' => {
+                    if token.to - start_pos > HOSTNAME_MAX_LEN {
+                        break;
+                    }
                     last_ch = b'-';
                     continue;
                 }
@@ -564,7 +586,7 @@ impl<'x> TypesTokenizer<'x> {
             end_pos = token.to;
             restore_pos = self.peek_pos;
 
-            if end_pos - start_pos > 255 {
+            if end_pos - start_pos > HOSTNAME_MAX_LEN {
                 return None;
             }
         }
@@ -740,7 +762,59 @@ impl<T, E, U, I> TokenType<T, E, U, I> {
 #[cfg(test)]
 mod test {
 
-    use super::{TokenType, TypesTokenizer};
+    use super::{TokenType, TypesTokenizer, URL_AUTHORITY_MAX_LEN, URL_MAX_LEN};
+
+    #[test]
+    fn a_link_is_looked_for_no_further_than_one_goes() {
+        let run = 1024 * 1024;
+        for (start, punctuation, limit) in [
+            ("http://", "-", URL_AUTHORITY_MAX_LEN),
+            ("http://a", ".", URL_AUTHORITY_MAX_LEN),
+            ("http://example.org/", "?", URL_MAX_LEN),
+            ("http://example.org/", "(", URL_MAX_LEN),
+            ("example.org", "-", 255),
+            ("user@example.org", "-", 255),
+        ] {
+            let text = format!("{start}{}", punctuation.repeat(run));
+            let mut tokenizer = TypesTokenizer::new(&text);
+            let mut most = 0;
+            let mut len = 0;
+            while let Some(token) = tokenizer.next() {
+                len += token.to - token.from;
+                most = most.max(tokenizer.tokens.capacity());
+            }
+            assert_eq!(len, text.len(), "{start}{punctuation}");
+            assert!(
+                most <= limit * 2 + 64,
+                "{start}{punctuation}: {most} tokens"
+            );
+        }
+
+        // What comes before the run is still found
+        for (start, punctuation, expected) in [
+            (
+                "http://example.org/a",
+                "?",
+                TokenType::Url("http://example.org/a"),
+            ),
+            ("example.org", "-", TokenType::UrlNoScheme("example.org")),
+            (
+                "user@example.org",
+                "-",
+                TokenType::Email("user@example.org"),
+            ),
+        ] {
+            let text = format!("{start}{}", punctuation.repeat(100_000));
+            assert_eq!(TypesTokenizer::new(&text).next().unwrap().word, expected);
+        }
+
+        // A long link is found whole
+        let link = format!("https://example.org/{}", "ab/".repeat(5_000));
+        assert_eq!(
+            TypesTokenizer::new(&link).next().unwrap().word,
+            TokenType::Url(link.as_str())
+        );
+    }
 
     #[test]
     fn type_tokenizer() {
