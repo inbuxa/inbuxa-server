@@ -43,15 +43,7 @@ impl FsStore {
         let blob_path = self.build_path(key);
         let blob_size = match fs::metadata(&blob_path).await {
             Ok(m) => m.len() as usize,
-            // inbuxa: a file where a directory belongs holds no blob either
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
-                return Ok(None);
-            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             // inbuxa: tried again, not taken as a blob that isn't there
             Err(err) => return Err(into_error(err)),
         };

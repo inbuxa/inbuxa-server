@@ -39,6 +39,8 @@ recommended for everybody.
   released; and new mail on the file system store after a power cut.
 - Moving mail to another blob store: an old store that can't be read is an
   error to try again, not a missing message.
+- Mail kept over several blob stores: when one fails, a message that another
+  holds is still found.
 - inbuxa Relay: with a full disk, a message that was delivered was sent again
   and again. A server that takes a message and doesn't answer isn't followed
   by the next one in the same attempt.

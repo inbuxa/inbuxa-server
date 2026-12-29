@@ -921,7 +921,9 @@ async fn costly_messages(server: &Server) {
         server.spam_build_tokens(&ctx).await;
         let elapsed = started.elapsed();
         println!("{name}: {} KB in {elapsed:?}", message.len() / 1024);
-        assert!(elapsed < Duration::from_secs(10), "{name} took {elapsed:?}");
+        // An unoptimized build is up to 60 times slower
+        let limit = Duration::from_secs(if cfg!(debug_assertions) { 90 } else { 10 });
+        assert!(elapsed < limit, "{name} took {elapsed:?}");
     }
 }
 
